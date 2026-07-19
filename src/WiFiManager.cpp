@@ -14,6 +14,7 @@
 //   POST /api/settings-> update + save settings
 //   POST /api/cantx   -> transmit a raw CAN frame from the browser
 //   POST /api/reboot  -> software reboot
+//   GET  /update      -> OTA upload form; POST /update -> flash .bin (at rest)
 // =============================================================================
 #include "WiFiManager.h"
 #include "CANManager.h"
@@ -22,6 +23,8 @@
 #include "Logger.h"
 #include <WiFi.h>
 #include <ESPAsyncWebServer.h>
+#include <Update.h>          // OTA firmware update over the AsyncWebServer
+#include <ArduinoOTA.h>      // espota / pio "-t upload" OTA path
 #include <ArduinoJson.h>
 #include <EEPROM.h>
 #include <driver/twai.h>
@@ -31,6 +34,19 @@ extern EEPROMSettings   settings;
 extern CANManager       can;
 
 static AsyncWebServer *server = nullptr;
+
+// OTA upload state (shared between the /update upload + completion handlers).
+static bool        s_otaOk    = false;
+static const char *s_otaMsg   = nullptr;
+static bool        s_otaReady = false;   // ArduinoOTA initialised (STA/AP up)
+
+// True only when the pack is at rest — OTA (flash + reboot) drops cell
+// monitoring for a few seconds, so we gate it to when nothing is flowing.
+static bool otaSafeNow()
+{
+    float a = can.getCanCurrentA(); if (a < 0) a = -a;
+    return !can.getChargerActive() && a < 1.0f;
+}
 
 // ---------------------------------------------------------------------------
 // CAN frame rolling log (populated by wifiLogCAN, served via /api/can)
@@ -468,9 +484,80 @@ bool WiFiManager::begin()
         ESP.restart();
     });
 
+    // --- OTA firmware update ---
+    //   GET  /update  -> minimal browser upload form (also the target the
+    //                    dashboard's "Update BMS" button POSTs to)
+    //   POST /update  -> multipart .bin, written to the inactive OTA slot.
+    // The pack loses cell monitoring for the few seconds of flash + reboot, so
+    // we refuse while charging or under load — flash it at rest.
+    server->on("/update", HTTP_GET, [](AsyncWebServerRequest *req) {
+        req->send(200, "text/html",
+            "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<h3>BMS firmware update</h3>"
+            "<form method=POST action=/update enctype=multipart/form-data>"
+            "<input type=file name=firmware accept=.bin required> "
+            "<input type=submit value=Flash></form>"
+            "<p>Flash at rest only (not charging/driving). Reboots on success.</p>");
+    });
+
+    server->on("/update", HTTP_POST,
+        [](AsyncWebServerRequest *req) {
+            bool ok = s_otaOk && !Update.hasError();
+            AsyncWebServerResponse *resp = req->beginResponse(
+                ok ? 200 : 500, "text/plain",
+                ok ? "OK - rebooting\n" : (s_otaMsg ? s_otaMsg : "update failed\n"));
+            resp->addHeader("Connection", "close");
+            req->send(resp);
+            if (ok) { delay(300); ESP.restart(); }
+        },
+        [](AsyncWebServerRequest *req, String filename, size_t index,
+           uint8_t *data, size_t len, bool final) {
+            if (index == 0) {
+                s_otaOk = false; s_otaMsg = nullptr;
+                if (!otaSafeNow()) {
+                    s_otaMsg = "refused: pack under load/charging - flash at rest\n";
+                    Logger::error("OTA refused: pack not at rest");
+                    return;                         // never begin -> body discarded
+                }
+                Logger::info("OTA: start '%s'", filename.c_str());
+                if (!Update.begin(UPDATE_SIZE_UNKNOWN)) {
+                    Update.printError(Serial);
+                    s_otaMsg = "Update.begin failed\n";
+                    return;
+                }
+                s_otaOk = true;                     // provisional until an error
+            }
+            if (!s_otaOk) return;                   // rejected / already failed
+            if (Update.write(data, len) != len) {
+                Update.printError(Serial);
+                s_otaOk = false; s_otaMsg = "flash write error\n";
+                return;
+            }
+            if (final) {
+                if (Update.end(true)) {
+                    Logger::info("OTA: complete, %u bytes", (unsigned)(index + len));
+                } else {
+                    Update.printError(Serial);
+                    s_otaOk = false; s_otaMsg = "Update.end failed\n";
+                }
+            }
+        });
+
     server->onNotFound([](AsyncWebServerRequest *req) {
         req->send(404, "text/plain", "Not found");
     });
+
+    // --- ArduinoOTA (espota / pio -t upload) — shares the OTA slots with the
+    // HTTP /update path; only one runs at a time. Serviced from loop() and
+    // gated to at-rest via otaSafeNow().
+    ArduinoOTA.setHostname(OTA_HOSTNAME);
+    ArduinoOTA.setPassword(OTA_PASSWORD);
+    ArduinoOTA.onStart([]() { Logger::info("OTA (espota): start"); });
+    ArduinoOTA.onEnd([]()   { Logger::info("OTA (espota): done, rebooting"); });
+    ArduinoOTA.onError([](ota_error_t e) {
+        Logger::error("OTA (espota): error %u", (unsigned)e); });
+    ArduinoOTA.begin();
+    s_otaReady = true;
 
     server->begin();
     running = true;
@@ -492,4 +579,9 @@ void WiFiManager::end()
 
 bool   WiFiManager::isRunning() const { return running; }
 String WiFiManager::getIP()     const { return ipAddr; }
-void   WiFiManager::loop()            {}
+void   WiFiManager::loop()
+{
+    // Service espota only while the pack is at rest (see otaSafeNow); a flash
+    // attempt under load simply won't be accepted until current stops.
+    if (s_otaReady && otaSafeNow()) ArduinoOTA.handle();
+}

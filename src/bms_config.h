@@ -57,8 +57,24 @@
 // ---------------------------------------------------------------------------
 // WiFi defaults
 // ---------------------------------------------------------------------------
-#define WIFI_SSID_DEFAULT       "BMWI3BMS"
-#define WIFI_PASS_DEFAULT       "bmwpack1"
+// Credentials + OTA password come from src/secrets.h (gitignored) if present,
+// else the committed defaults below. Copy secrets.h.template -> secrets.h and
+// fill in real values; the #ifndef fallbacks keep the build working without it.
+#if __has_include("secrets.h")
+  #include "secrets.h"
+#endif
+#ifndef WIFI_SSID_DEFAULT
+  #define WIFI_SSID_DEFAULT     "BMWI3BMS"
+#endif
+#ifndef WIFI_PASS_DEFAULT
+  #define WIFI_PASS_DEFAULT     "bmwpack1"
+#endif
+#ifndef OTA_HOSTNAME
+  #define OTA_HOSTNAME          "i3bms"      // ArduinoOTA mDNS name -> i3bms.local
+#endif
+#ifndef OTA_PASSWORD
+  #define OTA_PASSWORD          "bmwpack1"   // override in secrets.h
+#endif
 #define WIFI_AP_MODE            true
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,5 @@
+# PlatformIO build output
+.pio/
+
+# Local secrets — real WiFi/OTA credentials (see src/secrets.h.template)
+src/secrets.h

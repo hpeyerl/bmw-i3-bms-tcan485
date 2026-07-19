@@ -179,7 +179,7 @@ void CANManager::processRxFrame(const twai_message_t &msg)
     //   0x14N = cells 7-9
     //   0x15N = cells 10-12
     //   0x16N = raw NTC ADC values (3x LE 16-bit thermistors, D7=0, D8=CRC)
-    //   0x17N = decoded status2 (D5 = temperature + 40 = degC)
+    //   0x17N = status2: D1-D4 = NTC cell temps (val-40 degC); D5 = CSC IC temp
     //   0x1CN = balance/fault status flags
     //   0x1DN = additional status flags
     // ==========================================================================
@@ -214,10 +214,20 @@ void CANManager::processRxFrame(const twai_message_t &msg)
             return;
         }
 
-        // Decoded temperature frame: type 0x17, D5 = temp + 40 (degC)
-        if (type == 0x17 && dlc >= 5) {
-            i3data[mod].temp[0]    = (float)msg.data[4] - 40.0f;
-            i3data[mod].temp[1]    = i3data[mod].temp[0];
+        // Status2 frame, type 0x17: D1-D4 (data[0..3]) are the module's NTC cell
+        // thermistors, each (value - 40) degC — all read ~ambient when cold-
+        // soaked. D5 (data[4]) is the CSC's own IC/board temperature (self-heats,
+        // varies per module); reading it as the cell temp was the long-standing
+        // "wrong bitfield" bug. Report coolest/warmest of the real NTCs.
+        if (type == 0x17 && dlc >= 4) {
+            int tmin = 127, tmax = -128;
+            for (int i = 0; i < 4; i++) {
+                int t = (int)msg.data[i] - 40;
+                if (t < tmin) tmin = t;
+                if (t > tmax) tmax = t;
+            }
+            i3data[mod].temp[0]    = (float)tmin;   // coolest NTC
+            i3data[mod].temp[1]    = (float)tmax;   // warmest NTC
             i3data[mod].lastSeenMs = millis();
             return;
         }

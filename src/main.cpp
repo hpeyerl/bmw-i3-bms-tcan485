@@ -30,6 +30,8 @@
 #include <Arduino.h>
 #include <EEPROM.h>
 #include <FastLED.h>
+#include <Preferences.h>
+#include <esp_system.h>   // esp_reset_reason()
 #include "pin_config.h"
 #include "bms_config.h"
 #include "BMSModuleManager.h"
@@ -60,6 +62,7 @@ extern String bms_modules_text;
 #define CAN_SEND_INTERVAL_MS    1000
 #define SOC_SAVE_INTERVAL_MS   30000   // NVS SOC write interval (replaces LVD ISR)
 #define LED_UPDATE_MS            500
+#define CAN_LIVENESS_TIMEOUT_MS 20000  // self-restart if CAN RX silent this long while running
 
 static uint32_t lastBmsRead   = 0;
 static uint32_t lastCANSend   = 0;
@@ -86,6 +89,64 @@ void setCANEnabled(bool en)
 {
     if (en  && !can.isRunning()) can.begin();
     if (!en &&  can.isRunning()) can.end();
+}
+
+// ---------------------------------------------------------------------------
+// Fault log / boot diagnostics  (NVS breadcrumb + reset-reason reporting)
+//
+// The BMS has no watchdog that reboots a wedged firmware, so when it DOES
+// self-restart (the CAN liveness watchdog in loop()) we leave a breadcrumb in
+// NVS and print why we last reset at boot. esp_reset_reason() covers panic /
+// brownout / hardware-WDT / power-on automatically; the NVS note additionally
+// captures our own intentional restarts and survives the reboot AND a later
+// power cycle, so it's readable whenever a console is finally attached.
+// Namespace "faultlog" is separate from the EEPROM/settings NVS namespace.
+// ---------------------------------------------------------------------------
+static Preferences faultLog;
+
+static const char *resetReasonStr(esp_reset_reason_t r)
+{
+    switch (r) {
+        case ESP_RST_POWERON:   return "power-on / hard reset";
+        case ESP_RST_EXT:       return "external pin reset";
+        case ESP_RST_SW:        return "software restart";
+        case ESP_RST_PANIC:     return "panic / exception";
+        case ESP_RST_INT_WDT:   return "interrupt watchdog";
+        case ESP_RST_TASK_WDT:  return "task watchdog";
+        case ESP_RST_WDT:       return "other watchdog";
+        case ESP_RST_BROWNOUT:  return "brownout";
+        case ESP_RST_DEEPSLEEP: return "deep-sleep wake";
+        case ESP_RST_SDIO:      return "SDIO reset";
+        default:                return "unknown";
+    }
+}
+
+// Report why we last reset, plus any breadcrumb from a prior self-restart.
+static void logBootReason()
+{
+    Logger::console("Reset reason: %s", resetReasonStr(esp_reset_reason()));
+
+    faultLog.begin("faultlog", true);           // read-only
+    String   last = faultLog.getString("reason", "");
+    uint32_t cnt  = faultLog.getUInt("count", 0);
+    faultLog.end();
+
+    if (last.length())
+        Logger::console("Last self-restart: \"%s\"  (self-restart count = %u)",
+                        last.c_str(), (unsigned)cnt);
+}
+
+// Record why we are self-restarting, then reboot. Called by the liveness
+// watchdog; also available for any future auto-recovery path.
+static void faultRestart(const char *reason)
+{
+    Logger::console("*** SELF-RESTART: %s ***", reason);
+    faultLog.begin("faultlog", false);          // read-write
+    faultLog.putString("reason", reason);
+    faultLog.putUInt("count", faultLog.getUInt("count", 0) + 1);
+    faultLog.end();
+    delay(100);                                 // let the log line flush
+    ESP.restart();
 }
 
 // =============================================================================
@@ -143,6 +204,7 @@ void setup()
     Serial.begin(115200);
     delay(500);   // let the CH9102 enumerate on the host before printing
     Logger::console("BMW i3 BMS T-CAN485 booting...");
+    logBootReason();   // why did we last reset + any self-restart breadcrumb
     Logger::console("CAN pins: TX=GPIO%d RX=GPIO%d  (verify vs schematic!)",
                     PIN_CAN_TX, PIN_CAN_RX);
     Logger::console("NOTE: WS2812 LED disabled until CAN GPIO conflict resolved.");
@@ -180,6 +242,22 @@ void setup()
 void loop()
 {
     uint32_t now = millis();
+
+    // --- CAN liveness watchdog ---
+    // Nothing else reboots a wedged firmware. If the CAN RX task had been
+    // receiving and then goes silent while the driver still claims to be
+    // running, the bus/driver has wedged (e.g. the bus-off recovery race in
+    // CANManager) -- self-restart to recover. Disarmed until the first frame is
+    // seen (lastRx==0), so an idle bus / disconnected pack never reboot-loops.
+    if (can.isRunning()) {
+        uint32_t lastRx = can.getLastRxMs();
+        if (lastRx != 0 && (now - lastRx) > CAN_LIVENESS_TIMEOUT_MS) {
+            static char reason[64];
+            snprintf(reason, sizeof(reason), "CAN RX silent %lus while running",
+                     (unsigned long)((now - lastRx) / 1000));
+            faultRestart(reason);
+        }
+    }
 
     // --- Balance inhibit: CAN charger heartbeat (if enabled) ---
     bool canInhibit = (settings.canInhibitEnabled &&

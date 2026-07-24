@@ -15,7 +15,7 @@ extern EEPROMSettings   settings;
 CANManager::CANManager()
     : running(false), rxTaskHandle(nullptr),
       lastChargerSeen(0), canCurrentA(0.0f),
-      externalDeviceSeen(false),
+      externalDeviceSeen(false), lastRxMs(0),
       miniE_nextmes(0), miniE_mescycle(0), miniE_testcycle(0),
       bmwI3Bus_counter(0),
       unassignedSeen(false)
@@ -50,7 +50,8 @@ bool CANManager::begin()
     // ESP32 chip V3 TWAI IER workaround - uncomment if CAN RX is silent:
     // *((volatile uint32_t *)0x3FF6B014) = 0xEF;
 
-    running = true;
+    running  = true;
+    lastRxMs = 0;   // disarm the liveness watchdog until the first frame arrives
     xTaskCreatePinnedToCore(rxTaskFn, "CAN_RX", 4096, this, 5, &rxTaskHandle, 0);
     Logger::info("CAN started: TX=GPIO%d RX=GPIO%d 500kbps", PIN_CAN_TX, PIN_CAN_RX);
     if (settings.CSCvariant != CSC_VARIANT_BMWI3BUS)
@@ -70,12 +71,15 @@ void CANManager::end()
 
 bool CANManager::isRunning() const { return running; }
 
+uint32_t CANManager::getLastRxMs() const { return lastRxMs; }
+
 void CANManager::rxTaskFn(void *param)
 {
     CANManager *self = (CANManager *)param;
     twai_message_t msg;
     while (self->running) {
         if (twai_receive(&msg, pdMS_TO_TICKS(100)) == ESP_OK) {
+            self->lastRxMs = millis();   // liveness heartbeat for main-loop watchdog
             self->processRxFrame(msg);
         } else {
             // On receive timeout check for bus-off and recover.
@@ -100,6 +104,7 @@ void CANManager::rxTaskFn(void *param)
                     self->bmwI3Bus_counter = 0;
                     for (int m = 0; m < I3_MAX_MODS; m++)
                         self->i3data[m].lastSeenMs = 0;
+                    self->lastRxMs = 0;   // grace period: re-arm only after RX resumes
                     Logger::warn("CAN: recovered from bus-off");
                 } else {
                     Logger::error("CAN: recovery failed");

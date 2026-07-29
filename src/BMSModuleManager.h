@@ -27,6 +27,9 @@ public:
     float   getHighCellVolt()     const;
     int     getNumModules()       const;
     bool    isFaultedState()      const;
+    // ms since the last pass that had >=1 live module (0xFFFFFFFF if never valid).
+    // Lets the CAN TX throw out pack data once it is too stale to trust.
+    uint32_t packDataAgeMs()      const;
 
     // Per-module accessor (for WiFi/console output)
     BMSModule& getModule(int addr);
@@ -55,6 +58,7 @@ private:
     float     lowestPackVolt;
     float     highestPackVolt;
     int       numFoundModules;
+    uint32_t  lastValidMs;    // millis() of newest module data in last good pass
     int       Pstring;
     int       batteryID;
     bool      isFaulted;

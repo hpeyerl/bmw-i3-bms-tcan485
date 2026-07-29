@@ -524,6 +524,13 @@ void CANManager::sendFrame(uint32_t id, const uint8_t *data, uint8_t len, bool e
     wifiLogCAN(id, (uint8_t *)msg.data, msg.data_length_code);
 }
 
+// Stop transmitting the pack-derived SimpBMS frames (0x373 cell summary,
+// 0x355 SoC, 0x356 V/I/T) once the pack data is older than this. A brief CAN
+// bus-off blip recovers well within this window, so consumers ride through it
+// on last-good; a genuine prolonged loss goes silent and lets their staleness
+// watchdogs grey out honestly instead of us freezing a stale value on the bus.
+static constexpr uint32_t PACK_STALE_TX_MS = 3000;
+
 void CANManager::sendBatterySummary()
 {
     if (!running) return;
@@ -532,6 +539,7 @@ void CANManager::sendBatterySummary()
     float highC   = bms.getHighCellVolt();
     float avgT    = bms.getAvgTemperature();
     bool  faulted = bms.isFaultedState();
+    bool  packStale = (bms.packDataAgeMs() > PACK_STALE_TX_MS);
     int   ns      = settings.numSeries > 0 ? settings.numSeries : BMS_NUM_SERIES;
     float socRange = settings.socHi - settings.socLo;
     float socPer  = 0.0f;
@@ -557,7 +565,7 @@ void CANManager::sendBatterySummary()
     data[2]=hiMV&0xFF;  data[3]=(hiMV>>8)&0xFF;
     data[4]=minTK&0xFF; data[5]=(minTK>>8)&0xFF;
     data[6]=maxTK&0xFF; data[7]=(maxTK>>8)&0xFF;
-    sendFrame(0x373, data, 8);
+    if (!packStale) sendFrame(0x373, data, 8);
 
     // 0x351
     int16_t cvh = (int16_t)(settings.OverVSetpoint  * ns * 10.0f);
@@ -572,13 +580,13 @@ void CANManager::sendBatterySummary()
     memset(data,0,8);
     data[0]=soc16&0xFF; data[1]=(soc16>>8)&0xFF; data[2]=soh&0xFF; data[3]=(soh>>8)&0xFF;
     data[4]=socEx&0xFF; data[5]=(socEx>>8)&0xFF; data[6]=(socEx>>16)&0xFF; data[7]=(socEx>>24)&0xFF;
-    sendFrame(0x355, data, 8);
+    if (!packStale) sendFrame(0x355, data, 8);
     // 0x356
     int16_t pv10=(int16_t)(packV*100.0f), curr10=(int16_t)(canCurrentA*10.0f), t10=(int16_t)(avgT*10.0f);
     memset(data,0,8);
     data[0]=pv10&0xFF; data[1]=(pv10>>8)&0xFF; data[2]=curr10&0xFF; data[3]=(curr10>>8)&0xFF;
     data[4]=t10&0xFF;  data[5]=(t10>>8)&0xFF;
-    sendFrame(0x356, data, 8);
+    if (!packStale) sendFrame(0x356, data, 8);
     // 0x35A
     memset(data,0,8);
     if (highC > settings.OverVSetpoint  - 0.05f) data[0] |= 0x04;

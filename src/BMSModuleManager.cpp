@@ -32,6 +32,7 @@ BMSModuleManager::BMSModuleManager()
     lowestPackVolt  = 1000.0f;
     highestPackVolt = 0.0f;
     numFoundModules = 0;
+    lastValidMs     = 0;
     Pstring         = BMS_NUM_PARALLEL;
     batteryID       = 1;
     isFaulted       = false;
@@ -45,10 +46,19 @@ BMSModuleManager::BMSModuleManager()
 // ---------------------------------------------------------------------------
 void BMSModuleManager::getAllVoltTempFromCAN()
 {
-    packVolt        = 0.0f;
-    lowCellVolt     = 9999.0f;
-    highCellVolt    = 0.0f;
-    numFoundModules = 0;
+    // Accumulate into LOCALS, then commit atomically. Two reasons:
+    //  1. A concurrent reader (the async WiFi /api/data task) must never catch a
+    //     half-rebuilt packVolt -- the old code zeroed packVolt up front, so a
+    //     reader landing mid-rebuild saw 0 V.
+    //  2. An empty pass (a CAN bus-off recovery zeroes every module's lastSeenMs,
+    //     or all modules age out) must HOLD the last-good snapshot, not clobber
+    //     the pack to 0. A 0 here blanks SoC *and* pack downstream because SoC is
+    //     derived from packV in the SimpBMS TX.
+    float    pv         = 0.0f;
+    float    lo         = 9999.0f;
+    float    hi         = 0.0f;
+    int      nfound     = 0;
+    uint32_t newestSeen = 0;
 
     for (int x = 1; x <= BMW_I3_MAX_MODS; x++) {
         I3SlaveData d;
@@ -62,7 +72,8 @@ void BMSModuleManager::getAllVoltTempFromCAN()
         modules[x].setExists(alive);
         if (!alive) continue;
 
-        numFoundModules++;
+        nfound++;
+        if (d.lastSeenMs > newestSeen) newestSeen = d.lastSeenMs;
         modules[x].setNumCells(BMW_I3_CELLS_PER_MOD);
 
         float modV = 0.0f;
@@ -77,16 +88,35 @@ void BMSModuleManager::getAllVoltTempFromCAN()
         modules[x].setFaults(0);
         modules[x].setAlerts(0);
 
-        packVolt += modV;
+        pv += modV;
 
-        float lo = modules[x].getLowCellV();
-        float hi = modules[x].getHighCellV();
-        if (lo > 0.0f && lo < lowCellVolt)  lowCellVolt  = lo;
-        if (hi > highCellVolt)               highCellVolt = hi;
+        float mlo = modules[x].getLowCellV();
+        float mhi = modules[x].getHighCellV();
+        if (mlo > 0.0f && mlo < lo) lo = mlo;
+        if (mhi > hi)               hi = mhi;
     }
 
     // Apply parallel string divisor
-    if (Pstring > 1) packVolt /= Pstring;
+    if (Pstring > 1) pv /= Pstring;
+
+    // Empty pass -> hold last-good. packDataAgeMs() keeps climbing off the last
+    // valid reading, so the CAN TX throws the pack out once it is too stale
+    // rather than freezing a stale (or zero) value on the bus forever.
+    if (nfound == 0) {
+        char hbuf[96];
+        snprintf(hbuf, sizeof(hbuf),
+                 "Pack HELD (no live modules, age %lums) last:%.2fV",
+                 (unsigned long)packDataAgeMs(), packVolt);
+        bms_status = String(hbuf);
+        return;
+    }
+
+    // Good pass -> commit the rebuilt snapshot atomically.
+    packVolt        = pv;
+    lowCellVolt     = lo;
+    highCellVolt    = hi;
+    numFoundModules = nfound;
+    lastValidMs     = newestSeen ? newestSeen : millis();
 
     if (packVolt > highestPackVolt) highestPackVolt = packVolt;
     if (packVolt < lowestPackVolt && packVolt > 0.0f) lowestPackVolt = packVolt;
@@ -154,6 +184,7 @@ float BMSModuleManager::getPackVoltage()    const { return packVolt; }
 float BMSModuleManager::getLowCellVolt()    const { return (lowCellVolt < 9999.0f) ? lowCellVolt : 0.0f; }
 float BMSModuleManager::getHighCellVolt()   const { return highCellVolt; }
 int   BMSModuleManager::getNumModules()     const { return numFoundModules; }
+uint32_t BMSModuleManager::packDataAgeMs()  const { return lastValidMs ? (millis() - lastValidMs) : 0xFFFFFFFFu; }
 bool  BMSModuleManager::isFaultedState()    const { return isFaulted; }
 bool  BMSModuleManager::getBalanceInhibit() const { return balanceInhibit; }
 void  BMSModuleManager::setBalanceInhibit(bool inhibit) { balanceInhibit = inhibit; }

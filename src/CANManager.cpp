@@ -14,6 +14,7 @@ extern EEPROMSettings   settings;
 
 CANManager::CANManager()
     : running(false), rxTaskHandle(nullptr),
+      backend(&backend_twai),
       lastChargerSeen(0), canCurrentA(0.0f),
       externalDeviceSeen(false), lastRxMs(0),
       miniE_nextmes(0), miniE_mescycle(0), miniE_testcycle(0),
@@ -27,28 +28,12 @@ CANManager::CANManager()
 
 bool CANManager::begin()
 {
-    twai_general_config_t g_config = TWAI_GENERAL_CONFIG_DEFAULT(
-        (gpio_num_t)PIN_CAN_TX,
-        (gpio_num_t)PIN_CAN_RX,
-        TWAI_MODE_NORMAL
-    );
-    g_config.tx_queue_len = 8;   // one full BMWI3BUS burst
-    g_config.rx_queue_len = 32;  // headroom for 8 CSCs broadcasting
-    twai_timing_config_t  t_config = TWAI_TIMING_CONFIG_500KBITS();
-    twai_filter_config_t  f_config = TWAI_FILTER_CONFIG_ACCEPT_ALL();
-
-    if (twai_driver_install(&g_config, &t_config, &f_config) != ESP_OK) {
-        Logger::error("CAN: twai_driver_install failed (GPIO%d/GPIO%d)",
-                      PIN_CAN_TX, PIN_CAN_RX);
+    CanBackendConfig cfg;
+    cfg.txPin = PIN_CAN_TX;
+    cfg.rxPin = PIN_CAN_RX;
+    cfg.baud  = CAN_BAUD_RATE;
+    if (!backend->begin(cfg))   // backend logs the specific failure
         return false;
-    }
-    if (twai_start() != ESP_OK) {
-        Logger::error("CAN: twai_start failed");
-        twai_driver_uninstall();
-        return false;
-    }
-    // ESP32 chip V3 TWAI IER workaround - uncomment if CAN RX is silent:
-    // *((volatile uint32_t *)0x3FF6B014) = 0xEF;
 
     running  = true;
     lastRxMs = 0;   // disarm the liveness watchdog until the first frame arrives
@@ -64,8 +49,7 @@ void CANManager::end()
     if (!running) return;
     running = false;
     if (rxTaskHandle) { vTaskDelete(rxTaskHandle); rxTaskHandle = nullptr; }
-    twai_stop();
-    twai_driver_uninstall();
+    backend->end();
     Logger::info("CAN stopped");
 }
 
@@ -76,50 +60,37 @@ uint32_t CANManager::getLastRxMs() const { return lastRxMs; }
 void CANManager::rxTaskFn(void *param)
 {
     CANManager *self = (CANManager *)param;
-    twai_message_t msg;
+    CanFrame frame;
     while (self->running) {
-        if (twai_receive(&msg, pdMS_TO_TICKS(100)) == ESP_OK) {
+        if (self->backend->receive(frame, 100)) {
             self->lastRxMs = millis();   // liveness heartbeat for main-loop watchdog
-            self->processRxFrame(msg);
+            self->processRxFrame(frame);
         } else {
-            // On receive timeout check for bus-off and recover.
-            // sendFrame() checks state before TX so no frames are queued
-            // during bus-off - safe to uninstall and reinstall driver.
-            twai_status_info_t status;
-            if (twai_get_status_info(&status) == ESP_OK &&
-                status.state == TWAI_STATE_BUS_OFF) {
-                Logger::warn("CAN: bus-off detected, recovering...");
-                twai_stop();
-                twai_driver_uninstall();
-                vTaskDelay(pdMS_TO_TICKS(200));
-                twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(
-                    (gpio_num_t)PIN_CAN_TX,
-                    (gpio_num_t)PIN_CAN_RX, TWAI_MODE_NORMAL);
-                g.tx_queue_len = 8;
-                g.rx_queue_len = 32;
-                twai_timing_config_t t = TWAI_TIMING_CONFIG_500KBITS();
-                twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
-                if (twai_driver_install(&g, &t, &f) == ESP_OK &&
-                    twai_start() == ESP_OK) {
+            // Receive timeout: let the backend handle transport-level recovery
+            // (e.g. TWAI bus-off). On a recovery we reset the per-bus application
+            // state that the fresh controller invalidates.
+            switch (self->backend->poll()) {
+                case CanPollResult::Recovered:
                     self->bmwI3Bus_counter = 0;
                     for (int m = 0; m < I3_MAX_MODS; m++)
                         self->i3data[m].lastSeenMs = 0;
                     self->lastRxMs = 0;   // grace period: re-arm only after RX resumes
-                    Logger::warn("CAN: recovered from bus-off");
-                } else {
-                    Logger::error("CAN: recovery failed");
+                    break;
+                case CanPollResult::Dead:
                     self->running = false;
-                }
+                    break;
+                case CanPollResult::Idle:
+                    break;
             }
         }
     }
     vTaskDelete(nullptr);
 }
 
-void CANManager::processRxFrame(const twai_message_t &msg)
+void CANManager::processRxFrame(const CanFrame &msg)
 {
-    uint32_t id  = msg.identifier;
-    uint8_t  dlc = msg.data_length_code;
+    uint32_t id  = msg.id;
+    uint8_t  dlc = msg.len;
 
     // Charger heartbeat
     if (id == settings.chargerHeartbeatID || id == 0x305 || id == 0x306) {
@@ -504,24 +475,19 @@ void CANManager::sendBMWI3BUSCommand()
 void CANManager::sendFrame(uint32_t id, const uint8_t *data, uint8_t len, bool extended)
 {
     if (!running) return;
-    // Check controller state before TX. Calling twai_transmit() during bus-off
-    // with pending frames in the queue causes tx_msg_count to go negative,
-    // triggering an assert crash in the ESP-IDF TWAI driver.
-    twai_status_info_t status;
-    if (twai_get_status_info(&status) != ESP_OK ||
-        status.state != TWAI_STATE_RUNNING) return;
 
-    twai_message_t msg;
-    memset(&msg, 0, sizeof(msg));
-    msg.identifier       = id;
-    msg.extd             = extended ? 1 : 0;
-    msg.data_length_code = (len <= 8) ? len : 8;
-    memcpy(msg.data, data, msg.data_length_code);
-    // Non-blocking: drop frame if TX queue full rather than blocking loop task.
-    esp_err_t res = twai_transmit(&msg, 0);
-    if (res != ESP_OK)
-        Logger::debug("CAN TX err 0x%02X on ID 0x%03X", res, id);
-    wifiLogCAN(id, (uint8_t *)msg.data, msg.data_length_code);
+    CanFrame f;
+    f.id       = id;
+    f.extended = extended;
+    f.len      = (len <= 8) ? len : 8;
+    memset(f.data, 0, sizeof(f.data));
+    memcpy(f.data, data, f.len);
+
+    // transmit() returns false only if the controller was not in a transmittable
+    // state (e.g. bus-off) - in which case nothing went out, so skip the WiFi
+    // log too, matching the pre-refactor early-return behaviour.
+    if (!backend->transmit(f)) return;
+    wifiLogCAN(id, f.data, f.len);
 }
 
 // Stop transmitting the pack-derived SimpBMS frames (0x373 cell summary,

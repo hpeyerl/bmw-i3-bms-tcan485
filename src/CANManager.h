@@ -18,9 +18,10 @@
 //   PIN_CAN_TX / PIN_CAN_RX defined in pin_config.h
 // =============================================================================
 #include <Arduino.h>
-#include <driver/twai.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "can/ICanBackend.h"
+#include "can/TwaiBackend.h"
 
 // BMW i3 staging data - populated by CAN RX task, read by BMSModuleManager
 #define I3_MAX_MODS     9   // index 0 unused; 1..8 = module address
@@ -60,7 +61,7 @@ public:
     void sendFrame(uint32_t id, const uint8_t *data, uint8_t len, bool extended = false);
 
     // RX dispatch (called internally by RX task)
-    void processRxFrame(const twai_message_t &msg);
+    void processRxFrame(const CanFrame &msg);
 
     // Charger/inverter heartbeat
     bool  getChargerActive() const;
@@ -80,6 +81,11 @@ public:
 private:
     bool         running;
     TaskHandle_t rxTaskHandle;
+
+    // CAN transport. Phase 1: a single native-TWAI backend (one bus). Phase 4
+    // generalizes this to a per-bus collection of backends.
+    TwaiBackend  backend_twai;
+    ICanBackend *backend;
 
     uint32_t     lastChargerSeen;
     float        canCurrentA;

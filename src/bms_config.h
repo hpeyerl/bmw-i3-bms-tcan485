@@ -43,7 +43,19 @@
 #define BMW_I3_CMD_ID           0x0A0
 #define BMW_I3_BAL_RESET_ID     0x0B0
 #define BMW_I3_CELLS_PER_MOD    12      // 12 cells per CSC module
-#define BMW_I3_MAX_MODS         8       // max 8 CSC in one pack
+#define BMW_I3_MAX_MODS         8       // max 8 CSC per CAN bus (static CSC ID cap)
+
+// ---------------------------------------------------------------------------
+// Multi-bus module addressing (Phase 2 of docs/MULTIBUS_PORT_PLAN.md)
+// A CSC is identified by (bus, addr). Modules are stored by a flat GLOBAL index
+// so aggregation loops stay single-level:  g = bus*BMW_I3_MAX_MODS + addr
+// (1-based; global index 0 is the error sentinel). For a single-bus board
+// (MAX_CAN_BUSES == 1) g == addr, so behaviour is identical to the old code.
+// MAX_CAN_BUSES is the compile-time cap; Phase 4 raises it for SPI backends.
+// ---------------------------------------------------------------------------
+#define MAX_CAN_BUSES           1
+#define MAX_MODULES_TOTAL       (MAX_CAN_BUSES * BMW_I3_MAX_MODS)
+#define MODULE_GINDEX(bus, addr) ((bus) * BMW_I3_MAX_MODS + (addr))
 
 // ---------------------------------------------------------------------------
 // CAN-based charger/inverter heartbeat detection

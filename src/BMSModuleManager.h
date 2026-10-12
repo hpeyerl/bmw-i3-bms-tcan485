@@ -31,8 +31,9 @@ public:
     // Lets the CAN TX throw out pack data once it is too stale to trust.
     uint32_t packDataAgeMs()      const;
 
-    // Per-module accessor (for WiFi/console output)
-    BMSModule& getModule(int addr);
+    // Per-module accessor by GLOBAL index (g = bus*BMW_I3_MAX_MODS + addr; for a
+    // single-bus board g == addr). Out-of-range returns the index-0 sentinel.
+    BMSModule& getModule(int gidx);
 
     // Configuration
     void setBatteryID(int id);
@@ -51,7 +52,7 @@ public:
     float getSoCPercent() const;
 
 private:
-    BMSModule modules[MAX_MODULE_ADDR + 1];
+    BMSModule modules[MAX_MODULES_TOTAL + 1];   // 1-based global index; [0] = sentinel
     float     packVolt;
     float     lowCellVolt;
     float     highCellVolt;

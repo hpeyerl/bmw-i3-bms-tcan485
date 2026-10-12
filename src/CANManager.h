@@ -20,6 +20,7 @@
 #include <Arduino.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "bms_config.h"
 #include "can/ICanBackend.h"
 #include "can/TwaiBackend.h"
 
@@ -60,18 +61,19 @@ public:
     // TX - generic frame
     void sendFrame(uint32_t id, const uint8_t *data, uint8_t len, bool extended = false);
 
-    // RX dispatch (called internally by RX task)
-    void processRxFrame(const CanFrame &msg);
+    // RX dispatch (called internally by RX task). `bus` = index of the bus the
+    // frame arrived on, stamped onto the (bus, addr) module identity.
+    void processRxFrame(int bus, const CanFrame &msg);
 
     // Charger/inverter heartbeat
     bool  getChargerActive() const;
     float getCanCurrentA()   const;
     bool  hasExternalDevice() const;   // true once a non-CSC frame received
-    uint32_t getI3LastSeen(int addr) const;  // lastSeenMs for module addr
+    uint32_t getI3LastSeen(int bus, int addr) const;  // lastSeenMs for (bus, module addr)
     uint32_t getLastRxMs()   const;          // millis() of most recent RX frame (0 = none yet)
 
     // BMW i3 / Mini-E slave data (called by BMSModuleManager each BMS cycle)
-    bool getI3SlaveData(int addr, I3SlaveData &out);
+    bool getI3SlaveData(int bus, int addr, I3SlaveData &out);
 
     // Unassigned CSC detection (set by RX task when 0x4A0 seen without known ID)
     bool  hasUnassignedCSC() const;
@@ -92,13 +94,14 @@ private:
     bool         externalDeviceSeen;
     volatile uint32_t lastRxMs;   // millis() of last received frame; updated by RX task
 
-    I3SlaveData  i3data[I3_MAX_MODS];
+    // Per-bus staging, indexed [bus][addr]. addr is 1..8 within each bus.
+    I3SlaveData  i3data[MAX_CAN_BUSES][I3_MAX_MODS];
 
     // Accumulator for multi-sub-frame i3 cell sets
     struct I3CellAcc {
         float   cells[12];
         uint8_t framesRx;   // bitmask: bits 0/1/2 = sub-frames 0/1/2 received
-    } i3acc[I3_MAX_MODS];
+    } i3acc[MAX_CAN_BUSES][I3_MAX_MODS];
 
     // Mini-E command sequencer state
     uint8_t  miniE_nextmes;   // 0x00..0x0B, wraps at 0x0C

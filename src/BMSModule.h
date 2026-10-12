@@ -34,6 +34,10 @@ public:
     // Address and existence
     void setAddress(int newAddr);
     int  getAddress() const;
+
+    // CAN bus this module lives on (0-based). Part of the (bus, addr) identity.
+    void setBus(int b);
+    int  getBus() const;
     bool isExisting() const;
     void setExists(bool ex);
 
@@ -64,5 +68,6 @@ private:
     uint8_t alerts;
     int     sensorSel;     // 0=avg, 1=TS1, 2=TS2
     uint8_t moduleAddress;
+    uint8_t busIndex;      // CAN bus this module is on (0-based)
     uint8_t numCells;      // active cell count for this module (typically 12)
 };

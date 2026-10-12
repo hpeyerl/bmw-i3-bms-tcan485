@@ -354,7 +354,7 @@ bool WiFiManager::begin()
         doc["currentA"]   = can.getCanCurrentA();
 
         JsonArray mods = doc["modules"].to<JsonArray>();
-        for (int i = 1; i <= BMW_I3_MAX_MODS; i++) {
+        for (int i = 1; i <= MAX_MODULES_TOTAL; i++) {
             BMSModule &m = bms.getModule(i);
             if (!m.isExisting()) continue;
             JsonObject mo = mods.add<JsonObject>();

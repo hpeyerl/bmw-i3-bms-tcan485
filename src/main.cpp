@@ -307,11 +307,13 @@ void loop()
             static bool     bmwReadyToTx = false;
             static uint32_t lastBMWCmd   = 0;
             if (!bmwReadyToTx) {
-                for (int m = 1; m < I3_MAX_MODS; m++) {
-                    if (can.getI3LastSeen(m) != 0) {
-                        bmwReadyToTx = true;
-                        lastBMWCmd   = now; // start timer from now
-                        break;
+                for (int b = 0; b < MAX_CAN_BUSES && !bmwReadyToTx; b++) {
+                    for (int m = 1; m < I3_MAX_MODS; m++) {
+                        if (can.getI3LastSeen(b, m) != 0) {
+                            bmwReadyToTx = true;
+                            lastBMWCmd   = now; // start timer from now
+                            break;
+                        }
                     }
                 }
             }

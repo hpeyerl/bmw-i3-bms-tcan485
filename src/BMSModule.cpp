@@ -21,6 +21,7 @@ BMSModule::BMSModule()
     alerts          = 0;
     sensorSel       = 0;
     moduleAddress   = 0;
+    busIndex        = 0;
     numCells        = BMW_I3_CELLS_PER_MOD;
 }
 
@@ -28,6 +29,8 @@ BMSModule::BMSModule()
 // Setters (written by BMSModuleManager from CAN staging data)
 // ---------------------------------------------------------------------------
 void BMSModule::setAddress(int addr)    { moduleAddress = (uint8_t)addr; }
+void BMSModule::setBus(int b)           { busIndex = (uint8_t)b; }
+int  BMSModule::getBus() const          { return busIndex; }
 void BMSModule::setExists(bool ex)      { exists = ex; }
 void BMSModule::setNumCells(int n)      { numCells = (n > 0 && n <= 12) ? n : 12; }
 void BMSModule::setIgnoreCell(float t)  { ignoreCell = t; }

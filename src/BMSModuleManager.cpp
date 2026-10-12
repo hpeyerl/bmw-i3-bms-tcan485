@@ -21,10 +21,17 @@ String bms_modules_text;
 
 BMSModuleManager::BMSModuleManager()
 {
-    for (int i = 0; i <= MAX_MODULE_ADDR; i++) {
+    for (int i = 0; i <= MAX_MODULES_TOTAL; i++) {
         modules[i].setExists(false);
-        modules[i].setAddress(i);
         modules[i].setNumCells(BMW_I3_CELLS_PER_MOD);
+    }
+    // Stamp each global slot with its (bus, addr) identity.
+    for (int b = 0; b < MAX_CAN_BUSES; b++) {
+        for (int a = 1; a <= BMW_I3_MAX_MODS; a++) {
+            int g = MODULE_GINDEX(b, a);
+            modules[g].setBus(b);
+            modules[g].setAddress(a);
+        }
     }
     packVolt        = 0.0f;
     lowCellVolt     = 5.0f;
@@ -60,9 +67,11 @@ void BMSModuleManager::getAllVoltTempFromCAN()
     int      nfound     = 0;
     uint32_t newestSeen = 0;
 
-    for (int x = 1; x <= BMW_I3_MAX_MODS; x++) {
+    for (int b = 0; b < MAX_CAN_BUSES; b++)
+    for (int a = 1; a <= BMW_I3_MAX_MODS; a++) {
+        int x = MODULE_GINDEX(b, a);
         I3SlaveData d;
-        if (!can.getI3SlaveData(x, d)) {
+        if (!can.getI3SlaveData(b, a, d)) {
             // No data ever received; mark not existing
             modules[x].setExists(false);
             continue;
@@ -135,7 +144,7 @@ void BMSModuleManager::getAllVoltTempFromCAN()
     bms_status = String(buf);
 
     bms_modules_text = "";
-    for (int x = 1; x <= BMW_I3_MAX_MODS; x++) {
+    for (int x = 1; x <= MAX_MODULES_TOTAL; x++) {
         if (modules[x].isExisting()) {
             snprintf(buf, sizeof(buf),
                      "Mod%d: %.2fV lo:%.3fV hi:%.3fV T:%.1f/%.1fC\n",
@@ -155,7 +164,7 @@ void BMSModuleManager::getAllVoltTempFromCAN()
 void BMSModuleManager::checkFaults()
 {
     isFaulted = false;
-    for (int x = 1; x <= BMW_I3_MAX_MODS; x++) {
+    for (int x = 1; x <= MAX_MODULES_TOTAL; x++) {
         if (!modules[x].isExisting()) continue;
         uint8_t f = 0, a = 0;
         // OV/UV per cell
@@ -191,15 +200,15 @@ void  BMSModuleManager::setBalanceInhibit(bool inhibit) { balanceInhibit = inhib
 void  BMSModuleManager::setBatteryID(int id)  { batteryID = id; }
 void  BMSModuleManager::setPstrings(int p)    { Pstring = (p > 0) ? p : 1; }
 
-BMSModule& BMSModuleManager::getModule(int addr)
+BMSModule& BMSModuleManager::getModule(int gidx)
 {
-    if (addr < 0 || addr > MAX_MODULE_ADDR) return modules[0];
-    return modules[addr];
+    if (gidx < 0 || gidx > MAX_MODULES_TOTAL) return modules[0];
+    return modules[gidx];
 }
 
 void BMSModuleManager::setSensors(int sensor, float ignoreV)
 {
-    for (int x = 1; x <= MAX_MODULE_ADDR; x++) {
+    for (int x = 1; x <= MAX_MODULES_TOTAL; x++) {
         modules[x].settempsensor(sensor);
         modules[x].setIgnoreCell(ignoreV);
     }
@@ -209,7 +218,7 @@ float BMSModuleManager::getAvgTemperature() const
 {
     float sum = 0.0f;
     int   cnt = 0;
-    for (int x = 1; x <= BMW_I3_MAX_MODS; x++) {
+    for (int x = 1; x <= MAX_MODULES_TOTAL; x++) {
         if (modules[x].isExisting()) {
             float t = modules[x].getAvgTemp();
             if (t > -70.0f) { sum += t; cnt++; }
@@ -222,7 +231,7 @@ float BMSModuleManager::getLowTemperature() const
 {
     float sum = 0.0f;
     int   cnt = 0;
-    for (int x = 1; x <= BMW_I3_MAX_MODS; x++) {
+    for (int x = 1; x <= MAX_MODULES_TOTAL; x++) {
         if (modules[x].isExisting()) {
             float t = modules[x].getLowTemp();
             if (t > -70.0f) { sum += t; cnt++; }
@@ -235,7 +244,7 @@ float BMSModuleManager::getHighTemperature() const
 {
     float sum = 0.0f;
     int   cnt = 0;
-    for (int x = 1; x <= BMW_I3_MAX_MODS; x++) {
+    for (int x = 1; x <= MAX_MODULES_TOTAL; x++) {
         if (modules[x].isExisting()) {
             float t = modules[x].getHighTemp();
             if (t > -70.0f) { sum += t; cnt++; }
@@ -248,7 +257,7 @@ float BMSModuleManager::getAvgCellVolt() const
 {
     float sum = 0.0f;
     int   cnt = 0;
-    for (int x = 1; x <= BMW_I3_MAX_MODS; x++) {
+    for (int x = 1; x <= MAX_MODULES_TOTAL; x++) {
         if (modules[x].isExisting()) { sum += modules[x].getAverageV(); cnt++; }
     }
     return (cnt > 0) ? sum / cnt : 0.0f;
@@ -280,7 +289,7 @@ void BMSModuleManager::printPackSummary()
                     getLowCellVolt(), highCellVolt,
                     (highCellVolt - getLowCellVolt()) * 1000.0f);
     Logger::console("");
-    for (int y = 1; y <= BMW_I3_MAX_MODS; y++) {
+    for (int y = 1; y <= MAX_MODULES_TOTAL; y++) {
         if (!modules[y].isExisting()) continue;
         uint8_t f = modules[y].getFaults();
         uint8_t a = modules[y].getAlerts();
@@ -298,7 +307,7 @@ void BMSModuleManager::printPackSummary()
 void BMSModuleManager::printPackDetails()
 {
     Logger::console("================ BMW i3 Pack Details: %s =============", isFaulted ? "FAULTED " : "No Faults");
-    for (int y = 1; y <= BMW_I3_MAX_MODS; y++) {
+    for (int y = 1; y <= MAX_MODULES_TOTAL; y++) {
         if (!modules[y].isExisting()) continue;
         SERIALCONSOLE.printf("Mod #%d  %.3fV", y, modules[y].getModuleVoltage());
         for (int c = 0; c < BMW_I3_CELLS_PER_MOD; c++) {

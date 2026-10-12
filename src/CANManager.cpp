@@ -60,11 +60,14 @@ uint32_t CANManager::getLastRxMs() const { return lastRxMs; }
 void CANManager::rxTaskFn(void *param)
 {
     CANManager *self = (CANManager *)param;
+    // Phase 2: one backend == bus 0. Phase 4 gives each backend its own bus
+    // index so this task (or one per backend) stamps the correct bus.
+    const int bus = 0;
     CanFrame frame;
     while (self->running) {
         if (self->backend->receive(frame, 100)) {
             self->lastRxMs = millis();   // liveness heartbeat for main-loop watchdog
-            self->processRxFrame(frame);
+            self->processRxFrame(bus, frame);
         } else {
             // Receive timeout: let the backend handle transport-level recovery
             // (e.g. TWAI bus-off). On a recovery we reset the per-bus application
@@ -73,7 +76,7 @@ void CANManager::rxTaskFn(void *param)
                 case CanPollResult::Recovered:
                     self->bmwI3Bus_counter = 0;
                     for (int m = 0; m < I3_MAX_MODS; m++)
-                        self->i3data[m].lastSeenMs = 0;
+                        self->i3data[bus][m].lastSeenMs = 0;
                     self->lastRxMs = 0;   // grace period: re-arm only after RX resumes
                     break;
                 case CanPollResult::Dead:
@@ -87,7 +90,7 @@ void CANManager::rxTaskFn(void *param)
     vTaskDelete(nullptr);
 }
 
-void CANManager::processRxFrame(const CanFrame &msg)
+void CANManager::processRxFrame(int bus, const CanFrame &msg)
 {
     uint32_t id  = msg.id;
     uint8_t  dlc = msg.len;
@@ -110,14 +113,14 @@ void CANManager::processRxFrame(const CanFrame &msg)
         int     base = sf * 4;
         for (int c = 0; c < 4 && (base + c) < 12; c++) {
             uint16_t raw = ((uint16_t)msg.data[c * 2] << 8) | msg.data[c * 2 + 1];
-            i3acc[mod].cells[base + c] = raw * 0.001f;
+            i3acc[bus][mod].cells[base + c] = raw * 0.001f;
         }
-        i3acc[mod].framesRx |= (1 << sf);
-        if (i3acc[mod].framesRx == 0x07) {
-            memcpy(i3data[mod].cellV, i3acc[mod].cells, sizeof(i3acc[mod].cells));
-            i3data[mod].fresh      = true;
-            i3data[mod].lastSeenMs = millis();
-            i3acc[mod].framesRx    = 0;
+        i3acc[bus][mod].framesRx |= (1 << sf);
+        if (i3acc[bus][mod].framesRx == 0x07) {
+            memcpy(i3data[bus][mod].cellV, i3acc[bus][mod].cells, sizeof(i3acc[bus][mod].cells));
+            i3data[bus][mod].fresh      = true;
+            i3data[bus][mod].lastSeenMs = millis();
+            i3acc[bus][mod].framesRx    = 0;
         }
         return;
     }
@@ -128,9 +131,9 @@ void CANManager::processRxFrame(const CanFrame &msg)
         if (mod < 1 || mod >= I3_MAX_MODS || dlc < 4) return;
         int16_t t1 = (int16_t)((msg.data[0] << 8) | msg.data[1]);
         int16_t t2 = (int16_t)((msg.data[2] << 8) | msg.data[3]);
-        i3data[mod].temp[0]    = t1 * 0.1f;
-        i3data[mod].temp[1]    = t2 * 0.1f;
-        i3data[mod].lastSeenMs = millis();
+        i3data[bus][mod].temp[0]    = t1 * 0.1f;
+        i3data[bus][mod].temp[1]    = t2 * 0.1f;
+        i3data[bus][mod].lastSeenMs = millis();
         return;
     }
 
@@ -175,17 +178,17 @@ void CANManager::processRxFrame(const CanFrame &msg)
                 uint16_t raw = (uint16_t)msg.data[c * 2] |
                                ((uint16_t)msg.data[c * 2 + 1] << 8);
                 if (raw > 0 && raw < 5000) {
-                    i3acc[mod].cells[base + c] = raw * 0.001f;
+                    i3acc[bus][mod].cells[base + c] = raw * 0.001f;
                 }
             }
-            i3acc[mod].framesRx |= (1 << sub);
-            if (i3acc[mod].framesRx == 0x0F) {
-                memcpy(i3data[mod].cellV, i3acc[mod].cells, sizeof(i3acc[mod].cells));
-                i3data[mod].fresh      = true;
-                i3data[mod].lastSeenMs = millis();
-                i3acc[mod].framesRx    = 0;
+            i3acc[bus][mod].framesRx |= (1 << sub);
+            if (i3acc[bus][mod].framesRx == 0x0F) {
+                memcpy(i3data[bus][mod].cellV, i3acc[bus][mod].cells, sizeof(i3acc[bus][mod].cells));
+                i3data[bus][mod].fresh      = true;
+                i3data[bus][mod].lastSeenMs = millis();
+                i3acc[bus][mod].framesRx    = 0;
                 Logger::debug("CAN RX: mod %d cells updated (%.3fV avg)",
-                              mod, (i3data[mod].cellV[0] + i3data[mod].cellV[11]) / 2.0f);
+                              mod, (i3data[bus][mod].cellV[0] + i3data[bus][mod].cellV[11]) / 2.0f);
             }
             return;
         }
@@ -202,21 +205,21 @@ void CANManager::processRxFrame(const CanFrame &msg)
                 if (t < tmin) tmin = t;
                 if (t > tmax) tmax = t;
             }
-            i3data[mod].temp[0]    = (float)tmin;   // coolest NTC
-            i3data[mod].temp[1]    = (float)tmax;   // warmest NTC
-            i3data[mod].lastSeenMs = millis();
+            i3data[bus][mod].temp[0]    = (float)tmin;   // coolest NTC
+            i3data[bus][mod].temp[1]    = (float)tmax;   // warmest NTC
+            i3data[bus][mod].lastSeenMs = millis();
             return;
         }
 
         // Raw NTC ADC frame: type 0x16 — store for diagnostics
         if (type == 0x16 && dlc >= 6) {
-            memcpy(i3data[mod].dmcBytes, msg.data, 6);
+            memcpy(i3data[bus][mod].dmcBytes, msg.data, 6);
             return;
         }
 
         // Heartbeat: type 0x10 — keep module alive timestamp
         if (type == 0x10) {
-            i3data[mod].lastSeenMs = millis();
+            i3data[bus][mod].lastSeenMs = millis();
             return;
         }
 
@@ -249,15 +252,15 @@ void CANManager::processRxFrame(const CanFrame &msg)
                 uint8_t lo = msg.data[c * 2];
                 uint8_t hi = msg.data[c * 2 + 1];
                 if (hi < 0x40) {
-                    i3acc[mod].cells[base + c] = float(lo + (hi & 0x3F) * 256) / 1000.0f;
+                    i3acc[bus][mod].cells[base + c] = float(lo + (hi & 0x3F) * 256) / 1000.0f;
                 }
             }
-            i3acc[mod].framesRx |= (1 << sub);
-            if (i3acc[mod].framesRx == 0x0F) {
-                memcpy(i3data[mod].cellV, i3acc[mod].cells, sizeof(i3acc[mod].cells));
-                i3data[mod].fresh      = true;
-                i3data[mod].lastSeenMs = millis();
-                i3acc[mod].framesRx    = 0;
+            i3acc[bus][mod].framesRx |= (1 << sub);
+            if (i3acc[bus][mod].framesRx == 0x0F) {
+                memcpy(i3data[bus][mod].cellV, i3acc[bus][mod].cells, sizeof(i3acc[bus][mod].cells));
+                i3data[bus][mod].fresh      = true;
+                i3data[bus][mod].lastSeenMs = millis();
+                i3acc[bus][mod].framesRx    = 0;
             }
         }
         return;
@@ -269,9 +272,9 @@ void CANManager::processRxFrame(const CanFrame &msg)
     {
         int mod = (int)(id & 0x00F) + 1;
         if (mod < 1 || mod >= I3_MAX_MODS || dlc < 2) return;
-        i3data[mod].temp[0]    = (float)msg.data[0] - 40.0f;
-        i3data[mod].temp[1]    = (float)msg.data[1] - 40.0f;
-        i3data[mod].lastSeenMs = millis();
+        i3data[bus][mod].temp[0]    = (float)msg.data[0] - 40.0f;
+        i3data[bus][mod].temp[1]    = (float)msg.data[1] - 40.0f;
+        i3data[bus][mod].lastSeenMs = millis();
         return;
     }
 
@@ -288,16 +291,18 @@ bool  CANManager::getChargerActive() const {
 float CANManager::getCanCurrentA()    const { return canCurrentA; }
 bool  CANManager::hasExternalDevice() const { return externalDeviceSeen; }
 
-uint32_t CANManager::getI3LastSeen(int addr) const {
-    if (addr < 1 || addr >= I3_MAX_MODS) return 0;
-    return i3data[addr].lastSeenMs;
+uint32_t CANManager::getI3LastSeen(int bus, int addr) const {
+    if (bus < 0 || bus >= MAX_CAN_BUSES) return 0;
+    if (addr < 1 || addr >= I3_MAX_MODS)  return 0;
+    return i3data[bus][addr].lastSeenMs;
 }
 
-bool CANManager::getI3SlaveData(int addr, I3SlaveData &out)
+bool CANManager::getI3SlaveData(int bus, int addr, I3SlaveData &out)
 {
-    if (addr < 1 || addr >= I3_MAX_MODS) return false;
-    out = i3data[addr];
-    i3data[addr].fresh = false;
+    if (bus < 0 || bus >= MAX_CAN_BUSES) return false;
+    if (addr < 1 || addr >= I3_MAX_MODS)  return false;
+    out = i3data[bus][addr];
+    i3data[bus][addr].fresh = false;
     return out.lastSeenMs > 0;
 }
 

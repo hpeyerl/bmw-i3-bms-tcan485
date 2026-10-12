@@ -19,10 +19,11 @@ The CSCVariant=BMSI3BUS can messages were decoded using Claude and code was made
 - WiFi AP and STA modes with JSON status endpoint for monitoring
 - Serial console for configuration and diagnostics
 - NVS-backed settings with XOR checksum validation
-- Supports three CSC variants (selectable at runtime):
+- Supports CSC variants, selectable **per CAN bus** at runtime (`CANx_VARIANT=n`):
   - `BMWI3` — Original BMW i3 CSC (different CAN ID scheme, default)
   - `MINIE` — BMW Mini-E CSC modules
   - `BMWI3BUS` — BMW i3 pack CSC modules (confirmed working)
+  - `NONE` — vehicle-only bus with no CSCs (skips CSC frame decode)
 
 ---
 
@@ -45,6 +46,24 @@ The CSCVariant=BMSI3BUS can messages were decoded using Claude and code was made
 | BOOST EN | 16 | ME2107A 5V boost — must be HIGH before CAN init |
 
 > **Note:** Some T-CAN485 board revisions use GPIO5/GPIO4 for CAN TX/RX. Verify against your board schematic and update `pin_config.h` if needed.
+
+### CAN bus configuration (compile-time)
+
+CAN topology — transport (native TWAI vs MCP2515-over-SPI), GPIOs, and bit rate — is
+compiled in per board, not set at runtime. It lives in `src/board_config.h` as a
+`kBuses[]` table, selected by the `-DBOARD_*` build flag in `platformio.ini`. Each entry:
+
+| Field | Meaning |
+|-------|---------|
+| `transport` | `CAN_TWAI` (ESP32 native) or `CAN_MCP2515` (SPI) |
+| `txPin` / `rxPin` | TWAI GPIOs (native transport) |
+| `csPin` / `intPin` / `oscFreq` | MCP2515 chip-select, interrupt GPIO, crystal frequency (e.g. 8 or 16 MHz) |
+| `baud` | bit rate (500000 for BMW i3) |
+| `defaultVariant` | CSC protocol this bus defaults to on a factory reset |
+
+Only the per-bus CSC **variant** and the **vehicle bus** selector are runtime settings
+(NVS / serial console `CANx_VARIANT=n`, `VEHICLE_BUS=n`). To add a board: add a
+`-DBOARD_<name>` flag plus a matching `kBuses[]` block, and document its pins/osc here.
 
 ---
 

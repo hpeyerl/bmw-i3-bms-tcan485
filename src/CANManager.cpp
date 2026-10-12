@@ -4,6 +4,7 @@
 #include "CANManager.h"
 #include "bms_config.h"
 #include "pin_config.h"
+#include "board_config.h"
 #include "BMSModuleManager.h"
 #include "Logger.h"
 #include "WiFiManager.h"
@@ -28,17 +29,22 @@ CANManager::CANManager()
 
 bool CANManager::begin()
 {
+    // Phase 4a: config comes from the compile-time board table. Phase 4b adds
+    // the MCP2515 backend and generalizes to one backend per kBuses[] entry;
+    // for now the single TWAI backend is driven from bus 0.
+    const CanBusDef &b0 = kBuses[0];
     CanBackendConfig cfg;
-    cfg.txPin = PIN_CAN_TX;
-    cfg.rxPin = PIN_CAN_RX;
-    cfg.baud  = CAN_BAUD_RATE;
+    cfg.txPin = b0.txPin;
+    cfg.rxPin = b0.rxPin;
+    cfg.baud  = b0.baud;
     if (!backend->begin(cfg))   // backend logs the specific failure
         return false;
 
     running  = true;
     lastRxMs = 0;   // disarm the liveness watchdog until the first frame arrives
     xTaskCreatePinnedToCore(rxTaskFn, "CAN_RX", 4096, this, 5, &rxTaskHandle, 0);
-    Logger::info("CAN started: TX=GPIO%d RX=GPIO%d 500kbps", PIN_CAN_TX, PIN_CAN_RX);
+    Logger::info("CAN started: TX=GPIO%d RX=GPIO%d %ukbps",
+                 b0.txPin, b0.rxPin, (unsigned)(b0.baud / 1000));
     if (settings.busVariant[0] != CSC_VARIANT_BMWI3BUS)
         sendI3WakeFrame();
     return true;

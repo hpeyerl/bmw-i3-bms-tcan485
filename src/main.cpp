@@ -34,6 +34,7 @@
 #include <esp_system.h>   // esp_reset_reason()
 #include "pin_config.h"
 #include "bms_config.h"
+#include "board_config.h"
 #include "BMSModuleManager.h"
 #include "SerialConsole.h"
 #include "Logger.h"
@@ -392,8 +393,9 @@ static void writeDefaults()
     settings.socHi              = DEFAULT_SOC_HI;
     settings.canInhibitEnabled  = DEFAULT_CAN_INHIBIT;
     settings.chargerHeartbeatID = DEFAULT_CHARGER_HB_ID;
-    for (int b = 0; b < MAX_CAN_BUSES; b++) settings.busVariant[b] = DEFAULT_CSC_VARIANT;
-    settings.vehicleBus         = 0;
+    for (int b = 0; b < MAX_CAN_BUSES; b++)
+        settings.busVariant[b] = (b < kNumBuses) ? kBuses[b].defaultVariant : DEFAULT_CSC_VARIANT;
+    settings.vehicleBus         = kDefaultVehicleBus;
     settings.checksum           = settingsComputeChecksum(settings);
     settingsSave(settings);
     Logger::console("Defaults written to NVS. Checksum=0x%02X", settings.checksum);

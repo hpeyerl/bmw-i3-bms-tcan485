@@ -44,22 +44,24 @@ public:
     // TX - SimpBMS summary frames
     void sendBatterySummary();
 
-    // TX - BMW i3 CSC enumeration commands (called from SerialConsole / main)
-    void sendI3WakeFrame();
-    void sendI3FindUnassigned();
-    void sendI3AssignID(uint8_t newID, const uint8_t dmcBytes[8]);
-    void sendI3ResetAllIDs(uint8_t maxID = 14);
-    void sendI3BalanceReset();
+    // TX - BMW i3 CSC enumeration commands (called from SerialConsole / main).
+    // bus defaults to 0 (the only CSC bus on a single-bus board); console
+    // callers stay unchanged until a bus selector is added.
+    void sendI3WakeFrame(int bus = 0);
+    void sendI3FindUnassigned(int bus = 0);
+    void sendI3AssignID(uint8_t newID, const uint8_t dmcBytes[8], int bus = 0);
+    void sendI3ResetAllIDs(uint8_t maxID = 14, int bus = 0);
+    void sendI3BalanceReset(int bus = 0);
 
-    // TX - Mini-E periodic command (CSC_VARIANT_MINIE, called from main loop)
-    void sendMiniECommand();
+    // TX - Mini-E periodic command (CSC_VARIANT_MINIE, called from main loop per bus)
+    void sendMiniECommand(int bus);
 
-    // TX - BMWI3BUS periodic command (CSC_VARIANT_BMWI3BUS, called from main loop)
+    // TX - BMWI3BUS periodic command (CSC_VARIANT_BMWI3BUS, called from main loop per bus)
     // Sends confirmed SME format: C7 10 00 50 20 00 [counter] [CRC] on 0x080-0x087
-    void sendBMWI3BUSCommand();
+    void sendBMWI3BUSCommand(int bus);
 
-    // TX - generic frame
-    void sendFrame(uint32_t id, const uint8_t *data, uint8_t len, bool extended = false);
+    // TX - generic frame on a specific bus
+    void sendFrame(int bus, uint32_t id, const uint8_t *data, uint8_t len, bool extended = false);
 
     // RX dispatch (called internally by RX task). `bus` = index of the bus the
     // frame arrived on, stamped onto the (bus, addr) module identity.
@@ -82,12 +84,16 @@ public:
 
 private:
     bool         running;
-    TaskHandle_t rxTaskHandle;
 
-    // CAN transport. Phase 1: a single native-TWAI backend (one bus). Phase 4
-    // generalizes this to a per-bus collection of backends.
-    TwaiBackend  backend_twai;
-    ICanBackend *backend;
+    // CAN transport: one backend per active bus, indexed by bus. Classic ESP32
+    // has a single TWAI controller, so at most one bus uses twaiBackend; others
+    // would be SPI backends (Phase 4b). backends[b] == nullptr if bus b is absent.
+    // One RX task per bus; rxCtx carries each task's (this, bus).
+    TwaiBackend  twaiBackend;
+    ICanBackend *backends[MAX_CAN_BUSES];
+    TaskHandle_t rxTaskHandles[MAX_CAN_BUSES];
+    struct RxCtx { CANManager *self; int bus; };
+    RxCtx        rxCtx[MAX_CAN_BUSES];
 
     uint32_t     lastChargerSeen;
     float        canCurrentA;
@@ -103,16 +109,16 @@ private:
         uint8_t framesRx;   // bitmask: bits 0/1/2 = sub-frames 0/1/2 received
     } i3acc[MAX_CAN_BUSES][I3_MAX_MODS];
 
-    // Mini-E command sequencer state
-    uint8_t  miniE_nextmes;   // 0x00..0x0B, wraps at 0x0C
-    uint8_t  miniE_mescycle;  // 0x00..0x0F, wraps at 0x10
-    uint8_t  miniE_testcycle; // 0..3, ramps up to enable measurements
+    // Mini-E command sequencer state (per bus)
+    uint8_t  miniE_nextmes[MAX_CAN_BUSES];   // 0x00..0x0B, wraps at 0x0C
+    uint8_t  miniE_mescycle[MAX_CAN_BUSES];  // 0x00..0x0F, wraps at 0x10
+    uint8_t  miniE_testcycle[MAX_CAN_BUSES]; // 0..3, ramps up to enable measurements
 
     // Mini-E CRC8 helper
     uint8_t  miniEChecksum(uint32_t msgId, const uint8_t *buf, uint8_t len, uint8_t idx);
 
-    // BMWI3BUS command counter (independent of miniE_mescycle)
-    uint16_t bmwI3Bus_counter; // cycle count: 0-3=init, 4+=steady state
+    // BMWI3BUS command counter (per bus, independent of miniE_mescycle)
+    uint16_t bmwI3Bus_counter[MAX_CAN_BUSES]; // cycle count: 0-3=init, 4+=steady state
 
     // Unassigned CSC enumeration state
     bool    unassignedSeen;

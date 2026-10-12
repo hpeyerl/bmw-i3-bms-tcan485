@@ -293,36 +293,35 @@ void loop()
     }
 
     if (can.isRunning()) {
-        // --- CSC command sequencer (must run every ~2ms to poll modules) ---
-        // Phase 3: single-bus TX keys off bus 0's variant. Phase 4 makes the
-        // periodic CSC command per-bus (one sequencer state per CSC bus).
-        if (settings.busVariant[0] == CSC_VARIANT_MINIE) {
-            // Mini-E: one frame per call cycling through 12 messages, needs ~2ms cadence
-            static uint32_t lastMiniECmd = 0;
-            if (now - lastMiniECmd >= 2) {
-                lastMiniECmd = now;
-                can.sendMiniECommand();
-            }
-        // --- CSC command sequencer (must run every ~24ms to poll modules) ---
-        } else if (settings.busVariant[0] == CSC_VARIANT_BMWI3BUS) {
-            // Wait for CSC heartbeat before first TX burst, then send every 24ms.
-            // This prevents TX errors from firing into an empty/unstable bus.
-            static bool     bmwReadyToTx = false;
-            static uint32_t lastBMWCmd   = 0;
-            if (!bmwReadyToTx) {
-                for (int b = 0; b < MAX_CAN_BUSES && !bmwReadyToTx; b++) {
+        // --- Per-bus CSC command sequencer. Each CSC bus is polled according to
+        //     its own variant and cadence (Mini-E ~2ms, BMWI3BUS ~24ms). ---
+        static uint32_t lastMiniECmd[MAX_CAN_BUSES] = {0};
+        static bool     bmwReadyToTx[MAX_CAN_BUSES] = {false};
+        static uint32_t lastBMWCmd[MAX_CAN_BUSES]   = {0};
+        for (int b = 0; b < kNumBuses; b++) {
+            uint8_t v = settings.busVariant[b];
+            if (v == CSC_VARIANT_MINIE) {
+                // Mini-E: one frame per call cycling through 12 messages, ~2ms cadence
+                if (now - lastMiniECmd[b] >= 2) {
+                    lastMiniECmd[b] = now;
+                    can.sendMiniECommand(b);
+                }
+            } else if (v == CSC_VARIANT_BMWI3BUS) {
+                // Wait for this bus's CSC heartbeat before the first TX burst, then
+                // send every 24ms. Prevents TX errors into an empty/unstable bus.
+                if (!bmwReadyToTx[b]) {
                     for (int m = 1; m < I3_MAX_MODS; m++) {
                         if (can.getI3LastSeen(b, m) != 0) {
-                            bmwReadyToTx = true;
-                            lastBMWCmd   = now; // start timer from now
+                            bmwReadyToTx[b] = true;
+                            lastBMWCmd[b]   = now; // start timer from now
                             break;
                         }
                     }
                 }
-            }
-            if (bmwReadyToTx && now - lastBMWCmd >= 24) {
-                lastBMWCmd = now;
-                can.sendBMWI3BUSCommand();
+                if (bmwReadyToTx[b] && now - lastBMWCmd[b] >= 24) {
+                    lastBMWCmd[b] = now;
+                    can.sendBMWI3BUSCommand(b);
+                }
             }
         }
     }

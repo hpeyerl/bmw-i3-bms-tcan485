@@ -14,39 +14,76 @@ extern BMSModuleManager bms;
 extern EEPROMSettings   settings;
 
 CANManager::CANManager()
-    : running(false), rxTaskHandle(nullptr),
-      backend(&backend_twai),
+    : running(false),
       lastChargerSeen(0), canCurrentA(0.0f),
       externalDeviceSeen(false), lastRxMs(0),
-      miniE_nextmes(0), miniE_mescycle(0), miniE_testcycle(0),
-      bmwI3Bus_counter(0),
       unassignedSeen(false)
 {
     memset(i3data, 0, sizeof(i3data));
     memset(i3acc,  0, sizeof(i3acc));
     memset(unassignedDMC, 0, sizeof(unassignedDMC));
+    for (int b = 0; b < MAX_CAN_BUSES; b++) {
+        backends[b]        = nullptr;
+        rxTaskHandles[b]   = nullptr;
+        rxCtx[b].self      = this;
+        rxCtx[b].bus       = b;
+        miniE_nextmes[b]   = 0;
+        miniE_mescycle[b]  = 0;
+        miniE_testcycle[b] = 0;
+        bmwI3Bus_counter[b] = 0;
+    }
 }
 
 bool CANManager::begin()
 {
-    // Phase 4a: config comes from the compile-time board table. Phase 4b adds
-    // the MCP2515 backend and generalizes to one backend per kBuses[] entry;
-    // for now the single TWAI backend is driven from bus 0.
-    const CanBusDef &b0 = kBuses[0];
-    CanBackendConfig cfg;
-    cfg.txPin = b0.txPin;
-    cfg.rxPin = b0.rxPin;
-    cfg.baud  = b0.baud;
-    if (!backend->begin(cfg))   // backend logs the specific failure
-        return false;
+    // Bring up one backend per entry in the compile-time board table. Classic
+    // ESP32 has a single native TWAI controller, so only the first CAN_TWAI bus
+    // uses it; a second TWAI entry is rejected. MCP2515 (SPI) arrives in 4b.
+    bool anyUp    = false;
+    bool twaiUsed = false;
+    for (int b = 0; b < kNumBuses; b++) {
+        const CanBusDef &def = kBuses[b];
+        if (def.transport == CAN_TWAI) {
+            if (twaiUsed) {
+                Logger::error("CAN%d: second TWAI bus unsupported (one controller)", b);
+                continue;
+            }
+            backends[b] = &twaiBackend;
+            twaiUsed    = true;
+        } else {
+            Logger::error("CAN%d: transport %d not implemented yet (Phase 4b)",
+                          b, (int)def.transport);
+            continue;
+        }
+        CanBackendConfig cfg;
+        cfg.txPin = def.txPin;
+        cfg.rxPin = def.rxPin;
+        cfg.baud  = def.baud;
+        if (!backends[b]->begin(cfg)) {   // backend logs the specific failure
+            backends[b] = nullptr;
+            continue;
+        }
+        Logger::info("CAN%d started: TX=GPIO%d RX=GPIO%d %ukbps",
+                     b, def.txPin, def.rxPin, (unsigned)(def.baud / 1000));
+        anyUp = true;
+    }
+    if (!anyUp) return false;
 
     running  = true;
     lastRxMs = 0;   // disarm the liveness watchdog until the first frame arrives
-    xTaskCreatePinnedToCore(rxTaskFn, "CAN_RX", 4096, this, 5, &rxTaskHandle, 0);
-    Logger::info("CAN started: TX=GPIO%d RX=GPIO%d %ukbps",
-                 b0.txPin, b0.rxPin, (unsigned)(b0.baud / 1000));
-    if (settings.busVariant[0] != CSC_VARIANT_BMWI3BUS)
-        sendI3WakeFrame();
+    for (int b = 0; b < kNumBuses; b++) {
+        if (!backends[b]) continue;
+        char name[12];
+        snprintf(name, sizeof(name), "CAN_RX%d", b);
+        xTaskCreatePinnedToCore(rxTaskFn, name, 4096, &rxCtx[b], 5, &rxTaskHandles[b], 0);
+    }
+    // Wake CSCs on each native-i3 / Mini-E bus (BMWI3BUS and NONE do not wake).
+    for (int b = 0; b < kNumBuses; b++) {
+        if (!backends[b]) continue;
+        uint8_t v = settings.busVariant[b];
+        if (v != CSC_VARIANT_BMWI3BUS && v != CSC_VARIANT_NONE)
+            sendI3WakeFrame(b);
+    }
     return true;
 }
 
@@ -54,8 +91,12 @@ void CANManager::end()
 {
     if (!running) return;
     running = false;
-    if (rxTaskHandle) { vTaskDelete(rxTaskHandle); rxTaskHandle = nullptr; }
-    backend->end();
+    for (int b = 0; b < MAX_CAN_BUSES; b++)
+        if (rxTaskHandles[b]) { vTaskDelete(rxTaskHandles[b]); rxTaskHandles[b] = nullptr; }
+    // Each bus references a distinct backend (one TWAI max, rest SPI), so ending
+    // per non-null pointer never double-ends the same controller.
+    for (int b = 0; b < MAX_CAN_BUSES; b++)
+        if (backends[b]) { backends[b]->end(); backends[b] = nullptr; }
     Logger::info("CAN stopped");
 }
 
@@ -65,22 +106,22 @@ uint32_t CANManager::getLastRxMs() const { return lastRxMs; }
 
 void CANManager::rxTaskFn(void *param)
 {
-    CANManager *self = (CANManager *)param;
-    // Phase 2: one backend == bus 0. Phase 4 gives each backend its own bus
-    // index so this task (or one per backend) stamps the correct bus.
-    const int bus = 0;
-    CanFrame frame;
+    RxCtx       *ctx     = (RxCtx *)param;
+    CANManager  *self    = ctx->self;
+    int          bus     = ctx->bus;
+    ICanBackend *backend = self->backends[bus];
+    CanFrame     frame;
     while (self->running) {
-        if (self->backend->receive(frame, 100)) {
+        if (backend->receive(frame, 100)) {
             self->lastRxMs = millis();   // liveness heartbeat for main-loop watchdog
             self->processRxFrame(bus, frame);
         } else {
             // Receive timeout: let the backend handle transport-level recovery
             // (e.g. TWAI bus-off). On a recovery we reset the per-bus application
             // state that the fresh controller invalidates.
-            switch (self->backend->poll()) {
+            switch (backend->poll()) {
                 case CanPollResult::Recovered:
-                    self->bmwI3Bus_counter = 0;
+                    self->bmwI3Bus_counter[bus] = 0;
                     for (int m = 0; m < I3_MAX_MODS; m++)
                         self->i3data[bus][m].lastSeenMs = 0;
                     self->lastRxMs = 0;   // grace period: re-arm only after RX resumes
@@ -320,61 +361,61 @@ bool           CANManager::hasUnassignedCSC()    const { return unassignedSeen; 
 void           CANManager::clearUnassignedFlag()       { unassignedSeen = false; }
 const uint8_t* CANManager::getUnassignedDMC()    const { return unassignedDMC; }
 
-void CANManager::sendI3WakeFrame()
+void CANManager::sendI3WakeFrame(int bus)
 {
     uint8_t data[8] = {0};
-    sendFrame(BMW_I3_WAKE_ID, data, 8);
-    Logger::info("CAN: i3 wake frame sent (0x%03X)", BMW_I3_WAKE_ID);
+    sendFrame(bus, BMW_I3_WAKE_ID, data, 8);
+    Logger::info("CAN%d: i3 wake frame sent (0x%03X)", bus, BMW_I3_WAKE_ID);
 }
 
-void CANManager::sendI3FindUnassigned()
+void CANManager::sendI3FindUnassigned(int bus)
 {
     uint8_t data[8] = {0x37, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
-    sendFrame(BMW_I3_CMD_ID, data, 8);
-    Logger::debug("CAN: i3 find-unassigned sent");
+    sendFrame(bus, BMW_I3_CMD_ID, data, 8);
+    Logger::debug("CAN%d: i3 find-unassigned sent", bus);
 }
 
-void CANManager::sendI3AssignID(uint8_t newID, const uint8_t dmcBytes[8])
+void CANManager::sendI3AssignID(uint8_t newID, const uint8_t dmcBytes[8], int bus)
 {
     uint8_t data[8];
     data[0] = 0x12; data[1] = 0xAB;
     memcpy(&data[2], dmcBytes, 4);
     data[6] = 0xFF; data[7] = 0xFF;
-    sendFrame(BMW_I3_CMD_ID, data, 8);
+    sendFrame(bus, BMW_I3_CMD_ID, data, 8);
     delay(30);
 
     data[1] = 0xBA;
     memcpy(&data[2], dmcBytes + 4, 4);
-    sendFrame(BMW_I3_CMD_ID, data, 8);
+    sendFrame(bus, BMW_I3_CMD_ID, data, 8);
     delay(10);
 
     memset(data, 0xFF, 8);
     data[0] = 0x5B; data[1] = newID;
-    sendFrame(BMW_I3_CMD_ID, data, 8);
+    sendFrame(bus, BMW_I3_CMD_ID, data, 8);
     delay(10);
 
     memset(data, 0xFF, 8);
     data[0] = 0x37; data[1] = newID;
-    sendFrame(BMW_I3_CMD_ID, data, 8);
-    Logger::info("CAN: i3 assigned ID %d", newID);
+    sendFrame(bus, BMW_I3_CMD_ID, data, 8);
+    Logger::info("CAN%d: i3 assigned ID %d", bus, newID);
 }
 
-void CANManager::sendI3ResetAllIDs(uint8_t maxID)
+void CANManager::sendI3ResetAllIDs(uint8_t maxID, int bus)
 {
     uint8_t data[8] = {0xA1, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
     for (uint8_t id = 0; id <= maxID; id++) {
         data[1] = id;
-        sendFrame(BMW_I3_CMD_ID, data, 8);
+        sendFrame(bus, BMW_I3_CMD_ID, data, 8);
         delay(2);
     }
-    Logger::info("CAN: i3 ID reset broadcast (0..%d)", maxID);
+    Logger::info("CAN%d: i3 ID reset broadcast (0..%d)", bus, maxID);
 }
 
-void CANManager::sendI3BalanceReset()
+void CANManager::sendI3BalanceReset(int bus)
 {
     uint8_t data[8] = {0xFF, 0x00, 0xCD, 0xA2, 0x00, 0x00, 0x00, 0x00};
-    sendFrame(BMW_I3_BAL_RESET_ID, data, 8);
-    Logger::info("CAN: i3 balance reset sent");
+    sendFrame(bus, BMW_I3_BAL_RESET_ID, data, 8);
+    Logger::info("CAN%d: i3 balance reset sent", bus);
 }
 
 // =============================================================================
@@ -399,38 +440,38 @@ uint8_t CANManager::miniEChecksum(uint32_t msgId, const uint8_t *buf, uint8_t le
     return crc8.get_crc8(canmes, meslen, miniE_finalxor[idx % 12]);
 }
 
-void CANManager::sendMiniECommand()
+void CANManager::sendMiniECommand(int bus)
 {
     if (!running) return;
 
-    if (miniE_mescycle > 0x0F) miniE_mescycle = 0;
+    if (miniE_mescycle[bus] > 0x0F) miniE_mescycle[bus] = 0;
 
-    if (miniE_nextmes >= 0x0C) {
-        miniE_nextmes = 0;
-        if (miniE_testcycle < 4) miniE_testcycle++;
+    if (miniE_nextmes[bus] >= 0x0C) {
+        miniE_nextmes[bus] = 0;
+        if (miniE_testcycle[bus] < 4) miniE_testcycle[bus]++;
     }
 
-    uint32_t msgId = MINIE_CMD_BASE | miniE_nextmes;
+    uint32_t msgId = MINIE_CMD_BASE | miniE_nextmes[bus];
     uint8_t buf[8] = {0};
 
     buf[0] = 0x68; buf[1] = 0x10;
     buf[2] = 0x00;
 
-    if (miniE_testcycle < 3) {
+    if (miniE_testcycle[bus] < 3) {
         buf[3] = 0x00; buf[4] = 0x00;
     } else {
         buf[3] = 0x50;
         buf[4] = 0x00;
     }
     buf[5] = 0x00;
-    buf[6] = miniE_mescycle << 4;
-    if (miniE_testcycle == 2) buf[6] |= 0x04;
-    buf[7] = miniEChecksum(msgId, buf, 8, miniE_nextmes);
+    buf[6] = miniE_mescycle[bus] << 4;
+    if (miniE_testcycle[bus] == 2) buf[6] |= 0x04;
+    buf[7] = miniEChecksum(msgId, buf, 8, miniE_nextmes[bus]);
 
-    sendFrame(msgId, buf, 8);
+    sendFrame(bus, msgId, buf, 8);
 
-    miniE_mescycle++;
-    miniE_nextmes++;
+    miniE_mescycle[bus]++;
+    miniE_nextmes[bus]++;
 }
 
 // =============================================================================
@@ -449,7 +490,7 @@ void CANManager::sendMiniECommand()
 //   Cycle 3: D4=0x10, counter=0x40
 //   Cycle 4+: D4=0x50, counter increments 0x10 per cycle (steady state)
 // =============================================================================
-void CANManager::sendBMWI3BUSCommand()
+void CANManager::sendBMWI3BUSCommand(int bus)
 {
     if (!running) return;
 
@@ -460,14 +501,15 @@ void CANManager::sendBMWI3BUSCommand()
     static const uint8_t init_d4[4]      = { 0x00, 0x00, 0x00, 0x10 };
     static const uint8_t init_counter[4] = { 0x10, 0x20, 0x34, 0x40 };
 
-    if (bmwI3Bus_counter < 4) {
+    uint16_t ctr = bmwI3Bus_counter[bus];
+    if (ctr < 4) {
         // Still in init sequence
-        d4      = init_d4[bmwI3Bus_counter];
-        counter = init_counter[bmwI3Bus_counter];
+        d4      = init_d4[ctr];
+        counter = init_counter[ctr];
     } else {
         // Steady state: D4=0x50, counter runs 0x50, 0x60, ... wrapping
         d4      = 0x50;
-        counter = 0x40 + ((bmwI3Bus_counter - 3) * 0x10) & 0xFF;
+        counter = 0x40 + ((ctr - 3) * 0x10) & 0xFF;
     }
 
     for (uint8_t slot = 0; slot < 8; slot++) {
@@ -481,15 +523,16 @@ void CANManager::sendBMWI3BUSCommand()
         buf[5] = 0x00;
         buf[6] = counter;
         buf[7] = miniEChecksum(msgId, buf, 8, slot);
-        sendFrame(msgId, buf, 8);
+        sendFrame(bus, msgId, buf, 8);
     }
 
-    bmwI3Bus_counter++;
+    bmwI3Bus_counter[bus]++;
 }
 
-void CANManager::sendFrame(uint32_t id, const uint8_t *data, uint8_t len, bool extended)
+void CANManager::sendFrame(int bus, uint32_t id, const uint8_t *data, uint8_t len, bool extended)
 {
     if (!running) return;
+    if (bus < 0 || bus >= MAX_CAN_BUSES || !backends[bus]) return;
 
     CanFrame f;
     f.id       = id;
@@ -501,7 +544,7 @@ void CANManager::sendFrame(uint32_t id, const uint8_t *data, uint8_t len, bool e
     // transmit() returns false only if the controller was not in a transmittable
     // state (e.g. bus-off) - in which case nothing went out, so skip the WiFi
     // log too, matching the pre-refactor early-return behaviour.
-    if (!backend->transmit(f)) return;
+    if (!backends[bus]->transmit(f)) return;
     wifiLogCAN(id, f.data, f.len);
 }
 
@@ -515,6 +558,7 @@ static constexpr uint32_t PACK_STALE_TX_MS = 3000;
 void CANManager::sendBatterySummary()
 {
     if (!running) return;
+    const int vbus = settings.vehicleBus;   // Victron/SimpBMS frames go on the vehicle bus
     float packV   = bms.getPackVoltage();
     float lowC    = bms.getLowCellVolt();
     float highC   = bms.getHighCellVolt();
@@ -546,7 +590,7 @@ void CANManager::sendBatterySummary()
     data[2]=hiMV&0xFF;  data[3]=(hiMV>>8)&0xFF;
     data[4]=minTK&0xFF; data[5]=(minTK>>8)&0xFF;
     data[6]=maxTK&0xFF; data[7]=(maxTK>>8)&0xFF;
-    if (!packStale) sendFrame(0x373, data, 8);
+    if (!packStale) sendFrame(vbus, 0x373, data, 8);
 
     // 0x351
     int16_t cvh = (int16_t)(settings.OverVSetpoint  * ns * 10.0f);
@@ -554,32 +598,32 @@ void CANManager::sendBatterySummary()
     int16_t ccl = 500, dcl = 1000;
     data[0]=cvh&0xFF; data[1]=(cvh>>8)&0xFF; data[2]=ccl&0xFF; data[3]=(ccl>>8)&0xFF;
     data[4]=dcl&0xFF; data[5]=(dcl>>8)&0xFF; data[6]=cvl&0xFF; data[7]=(cvl>>8)&0xFF;
-    sendFrame(0x351, data, 8);
+    sendFrame(vbus, 0x351, data, 8);
     // 0x355
     uint16_t soc16 = (uint16_t)socPer; uint16_t soh = 100;
     uint32_t socEx = (uint32_t)(socPer * 100.0f);
     memset(data,0,8);
     data[0]=soc16&0xFF; data[1]=(soc16>>8)&0xFF; data[2]=soh&0xFF; data[3]=(soh>>8)&0xFF;
     data[4]=socEx&0xFF; data[5]=(socEx>>8)&0xFF; data[6]=(socEx>>16)&0xFF; data[7]=(socEx>>24)&0xFF;
-    if (!packStale) sendFrame(0x355, data, 8);
+    if (!packStale) sendFrame(vbus, 0x355, data, 8);
     // 0x356
     int16_t pv10=(int16_t)(packV*100.0f), curr10=(int16_t)(canCurrentA*10.0f), t10=(int16_t)(avgT*10.0f);
     memset(data,0,8);
     data[0]=pv10&0xFF; data[1]=(pv10>>8)&0xFF; data[2]=curr10&0xFF; data[3]=(curr10>>8)&0xFF;
     data[4]=t10&0xFF;  data[5]=(t10>>8)&0xFF;
-    if (!packStale) sendFrame(0x356, data, 8);
+    if (!packStale) sendFrame(vbus, 0x356, data, 8);
     // 0x35A
     memset(data,0,8);
     if (highC > settings.OverVSetpoint  - 0.05f) data[0] |= 0x04;
     if (lowC  < settings.UnderVSetpoint + 0.05f) data[0] |= 0x08;
     if (faulted) data[1] |= 0x04;
-    sendFrame(0x35A, data, 8);
+    sendFrame(vbus, 0x35A, data, 8);
     // 0x35E
     const char *mfr = "BMWI3BMS"; memset(data,0x20,8);
     for (int i=0;i<8;i++) data[i]=mfr[i];
-    sendFrame(0x35E, data, 8);
+    sendFrame(vbus, 0x35E, data, 8);
     // 0x35F
     memset(data,0,8); data[0]='L'; data[1]='I'; data[4]=0x01;
-    sendFrame(0x35F, data, 8);
+    sendFrame(vbus, 0x35F, data, 8);
     Logger::debug("CAN TX: packV=%.2fV SoC=%d%%", packV, (int)socPer);
 }

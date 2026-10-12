@@ -119,7 +119,8 @@ void SerialConsole::printMenu()
     Logger::console("  LOGLEVEL=N       0=debug 1=info 2=warn 3=error 4=off [%d]", settings.logLevel);
     Logger::console("  CANINHIBIT=0/1   CAN-based balance inhibit [%s]", settings.canInhibitEnabled ? "ON" : "OFF");
     Logger::console("  CHGID=0xNNN      Charger heartbeat CAN ID [0x%03X]", settings.chargerHeartbeatID);
-    Logger::console("  CSCVARIANT=0/1/2 CSC type: 0=BMW i3, 1=Mini-E, 2=BMWI3BUS [%d]", settings.CSCvariant);
+    Logger::console("  CANx_VARIANT=0/1/2/3  per-bus CSC: 0=i3 1=MiniE 2=BMWI3BUS 3=none [can0=%d]", settings.busVariant[0]);
+    Logger::console("  VEHICLE_BUS=N    bus carrying vehicle/summary/SDO traffic [%d]", settings.vehicleBus);
     Logger::console("  REBOOT           Reboot the device\n");
 
     Logger::console("=================================================\n");
@@ -400,13 +401,24 @@ void SerialConsole::handleConfigCmd()
             Logger::console("Charger heartbeat ID: 0x%03X", id);
         } else Logger::console("Invalid CAN ID (0x001-0x7FF)");
     }
-    else if (cmdString == "CSCVARIANT") {
-        if (newValue >= CSC_VARIANT_BMWI3 && newValue <= CSC_VARIANT_BMWI3BUS) {
-            settings.CSCvariant = (uint8_t)newValue;
+    else if (cmdString.startsWith("CAN") && cmdString.endsWith("_VARIANT")) {
+        int bus = cmdString.substring(3, cmdString.length() - 8).toInt();
+        if (bus < 0 || bus >= MAX_CAN_BUSES) {
+            Logger::console("Invalid bus (0-%d)", MAX_CAN_BUSES - 1);
+        } else if (newValue >= CSC_VARIANT_BMWI3 && newValue <= CSC_VARIANT_NONE) {
+            settings.busVariant[bus] = (uint8_t)newValue;
             needSave = true;
-            const char *names[] = {"0=BMW i3 (0x3D1-0x3D8)", "1=Mini-E (0x0A0-0x15F)", "2=BMWI3BUS (0x100-0x15F)"};
-            Logger::console("CSC variant set: %s", names[newValue]);
-        } else Logger::console("Invalid: 0=BMW i3, 1=Mini-E, 2=BMWI3BUS");
+            const char *names[] = {"BMW i3 (0x3D1-0x3D8)", "Mini-E (0x0A0-0x15F)",
+                                   "BMWI3BUS (0x100-0x15F)", "none"};
+            Logger::console("CAN%d variant: %d=%s", bus, newValue, names[newValue]);
+        } else Logger::console("Invalid: 0=i3, 1=Mini-E, 2=BMWI3BUS, 3=none");
+    }
+    else if (cmdString == "VEHICLE_BUS") {
+        if (newValue >= 0 && newValue < MAX_CAN_BUSES) {
+            settings.vehicleBus = (uint8_t)newValue;
+            needSave = true;
+            Logger::console("Vehicle bus: %d", newValue);
+        } else Logger::console("Invalid bus (0-%d)", MAX_CAN_BUSES - 1);
     }
     else {
         Logger::console("Unknown: '%s'  Press H for menu.", cmdString.c_str());

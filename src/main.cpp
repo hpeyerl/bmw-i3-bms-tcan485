@@ -293,7 +293,9 @@ void loop()
 
     if (can.isRunning()) {
         // --- CSC command sequencer (must run every ~2ms to poll modules) ---
-        if (settings.CSCvariant == CSC_VARIANT_MINIE) {
+        // Phase 3: single-bus TX keys off bus 0's variant. Phase 4 makes the
+        // periodic CSC command per-bus (one sequencer state per CSC bus).
+        if (settings.busVariant[0] == CSC_VARIANT_MINIE) {
             // Mini-E: one frame per call cycling through 12 messages, needs ~2ms cadence
             static uint32_t lastMiniECmd = 0;
             if (now - lastMiniECmd >= 2) {
@@ -301,7 +303,7 @@ void loop()
                 can.sendMiniECommand();
             }
         // --- CSC command sequencer (must run every ~24ms to poll modules) ---
-        } else if (settings.CSCvariant == CSC_VARIANT_BMWI3BUS) {
+        } else if (settings.busVariant[0] == CSC_VARIANT_BMWI3BUS) {
             // Wait for CSC heartbeat before first TX burst, then send every 24ms.
             // This prevents TX errors from firing into an empty/unstable bus.
             static bool     bmwReadyToTx = false;
@@ -390,7 +392,8 @@ static void writeDefaults()
     settings.socHi              = DEFAULT_SOC_HI;
     settings.canInhibitEnabled  = DEFAULT_CAN_INHIBIT;
     settings.chargerHeartbeatID = DEFAULT_CHARGER_HB_ID;
-    settings.CSCvariant         = DEFAULT_CSC_VARIANT;
+    for (int b = 0; b < MAX_CAN_BUSES; b++) settings.busVariant[b] = DEFAULT_CSC_VARIANT;
+    settings.vehicleBus         = 0;
     settings.checksum           = settingsComputeChecksum(settings);
     settingsSave(settings);
     Logger::console("Defaults written to NVS. Checksum=0x%02X", settings.checksum);
@@ -410,7 +413,9 @@ static void sanitizeSettings()
     settings.balancingEnabled = settings.balancingEnabled ? 1 : 0;
     settings.canInhibitEnabled = settings.canInhibitEnabled ? 1 : 0;
     settings.IgnoreTemp       = settings.IgnoreTemp       ? 1 : 0;
-    if (settings.CSCvariant > CSC_VARIANT_BMWI3BUS) settings.CSCvariant = DEFAULT_CSC_VARIANT;
+    for (int b = 0; b < MAX_CAN_BUSES; b++)
+        if (settings.busVariant[b] > CSC_VARIANT_NONE) settings.busVariant[b] = DEFAULT_CSC_VARIANT;
+    if (settings.vehicleBus >= MAX_CAN_BUSES) settings.vehicleBus = 0;
 
     // Parallel strings must be at least 1 to avoid divide-by-zero
     if (settings.numParallel == 0) settings.numParallel = BMS_NUM_PARALLEL;

@@ -39,7 +39,7 @@ bool CANManager::begin()
     lastRxMs = 0;   // disarm the liveness watchdog until the first frame arrives
     xTaskCreatePinnedToCore(rxTaskFn, "CAN_RX", 4096, this, 5, &rxTaskHandle, 0);
     Logger::info("CAN started: TX=GPIO%d RX=GPIO%d 500kbps", PIN_CAN_TX, PIN_CAN_RX);
-    if (settings.CSCvariant != CSC_VARIANT_BMWI3BUS)
+    if (settings.busVariant[0] != CSC_VARIANT_BMWI3BUS)
         sendI3WakeFrame();
     return true;
 }
@@ -94,9 +94,11 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
 {
     uint32_t id  = msg.id;
     uint8_t  dlc = msg.len;
+    uint8_t  v   = settings.busVariant[bus];   // this bus's CSC protocol
 
-    // Charger heartbeat
-    if (id == settings.chargerHeartbeatID || id == 0x305 || id == 0x306) {
+    // Charger heartbeat - only counts on the vehicle bus
+    if (bus == settings.vehicleBus &&
+        (id == settings.chargerHeartbeatID || id == 0x305 || id == 0x306)) {
         lastChargerSeen    = millis();
         externalDeviceSeen = true;
         if ((id == 0x305 || id == 0x306) && dlc >= 2) {
@@ -105,8 +107,9 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
         }
     }
 
-    // BMW i3 cell voltage frames 0x3D1..0x3D8
-    if (id >= BMW_I3_CELL_BASE && id <= (BMW_I3_CELL_BASE + BMW_I3_MAX_MODS - 1)) {
+    // BMW i3 cell voltage frames 0x3D1..0x3D8 (native BMWi3 variant only)
+    if (v == CSC_VARIANT_BMWI3 &&
+        id >= BMW_I3_CELL_BASE && id <= (BMW_I3_CELL_BASE + BMW_I3_MAX_MODS - 1)) {
         int mod = (int)(id - BMW_I3_CELL_BASE) + 1;
         if (mod < 1 || mod >= I3_MAX_MODS) return;
         uint8_t sf = (dlc >= 8) ? (msg.data[7] & 0x03) : 0;
@@ -125,8 +128,9 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
         return;
     }
 
-    // BMW i3 temperature frames 0x3B1..0x3B8
-    if (id >= BMW_I3_TEMP_BASE && id <= (BMW_I3_TEMP_BASE + BMW_I3_MAX_MODS - 1)) {
+    // BMW i3 temperature frames 0x3B1..0x3B8 (native BMWi3 variant only)
+    if (v == CSC_VARIANT_BMWI3 &&
+        id >= BMW_I3_TEMP_BASE && id <= (BMW_I3_TEMP_BASE + BMW_I3_MAX_MODS - 1)) {
         int mod = (int)(id - BMW_I3_TEMP_BASE) + 1;
         if (mod < 1 || mod >= I3_MAX_MODS || dlc < 4) return;
         int16_t t1 = (int16_t)((msg.data[0] << 8) | msg.data[1]);
@@ -137,8 +141,8 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
         return;
     }
 
-    // BMW i3 enumeration reply 0x4A0
-    if (id == 0x4A0 && dlc >= 8) {
+    // BMW i3 enumeration reply 0x4A0 (native BMWi3 variant only)
+    if (v == CSC_VARIANT_BMWI3 && id == 0x4A0 && dlc >= 8) {
         memcpy(unassignedDMC, msg.data, 8);
         unassignedSeen = true;
         Logger::info("CAN: unassigned CSC DMC: %02X %02X %02X %02X %02X %02X %02X %02X",
@@ -162,7 +166,7 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
     //   0x1CN = balance/fault status flags
     //   0x1DN = additional status flags
     // ==========================================================================
-    if (settings.CSCvariant == CSC_VARIANT_BMWI3BUS &&
+    if (v == CSC_VARIANT_BMWI3BUS &&
         id >= BMWI3BUS_CELL_BASE && id <= 0x1FF)
     {
         int mod_addr = (int)(id & 0x00F);         // lower nibble = module address
@@ -233,7 +237,7 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
     //   0x0N3 = cells 3-5
     //   0x0N4 = cells 6-8
     //   0x0N5 = cells 9-11
-    if (settings.CSCvariant == CSC_VARIANT_MINIE &&
+    if (v == CSC_VARIANT_MINIE &&
         id >= MINIE_CELL_BASE && id <= MINIE_CELL_MAX)
     {
         int mod_addr = (int)(id & 0x00F);          // module number 1..8
@@ -267,7 +271,7 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
     }
 
     // Mini-E temperature frames: 0x170..0x17F
-    if (settings.CSCvariant == CSC_VARIANT_MINIE &&
+    if (v == CSC_VARIANT_MINIE &&
         id >= MINIE_TEMP_BASE && id <= MINIE_TEMP_MAX)
     {
         int mod = (int)(id & 0x00F) + 1;
@@ -280,7 +284,7 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
 
     // Any frame outside the CSC range means an external device (inverter/charger)
     // is present that will ACK our Victron summary frames.
-    if (id < 0x080 || id > 0x1FF) externalDeviceSeen = true;
+    if (bus == settings.vehicleBus && (id < 0x080 || id > 0x1FF)) externalDeviceSeen = true;
     wifiLogCAN(id, (uint8_t *)msg.data, dlc);
 }
 

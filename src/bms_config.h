@@ -95,6 +95,7 @@
 #define CSC_VARIANT_BMWI3       0   // BMW i3 CSC  (0x3D1-0x3D8 / 0x3B1-0x3B8)
 #define CSC_VARIANT_MINIE       1   // Mini-E CSC  (0x080 cmd / 0x0A0-0x15F cells / 0x170-0x17F temps)
 #define CSC_VARIANT_BMWI3BUS    2   // BMW i3 bus CSC (0x080 cmd / 0x100-0x15F cells / 0x170-0x17F temps)
+#define CSC_VARIANT_NONE        3   // vehicle-only bus: no CSCs, skip all CSC frame decode
 #define DEFAULT_CSC_VARIANT     CSC_VARIANT_BMWI3
 
 // ---------------------------------------------------------------------------
@@ -128,7 +129,7 @@
 // NVS / settings version.  Bump whenever EEPROMSettings layout changes.
 // A mismatch triggers a factory-default reset on boot.
 // ---------------------------------------------------------------------------
-#define EEPROM_VERSION          0x23    // bumped: added wifiMode
+#define EEPROM_VERSION          0x24    // bumped: per-bus busVariant[] + vehicleBus (Phase 3)
 #define EEPROM_PAGE             0
 
 // ---------------------------------------------------------------------------
@@ -195,7 +196,11 @@ typedef struct {
     uint8_t  canInhibitEnabled;
     uint32_t chargerHeartbeatID;
     uint8_t  batteryID_u8;   // redundant field kept for struct padding alignment
-    uint8_t  CSCvariant;     // 0=BMW i3, 1=Mini-E
+    // Per-bus CSC protocol (0=BMW i3, 1=Mini-E, 2=BMWI3BUS, 3=none). busVariant[0]
+    // sits where the old scalar CSCvariant was. vehicleBus = index of the bus that
+    // carries vehicle-facing traffic (Victron/SimpBMS summary TX, SDO, charger HB).
+    uint8_t  busVariant[MAX_CAN_BUSES];
+    uint8_t  vehicleBus;
 } EEPROMSettings;
 
 // ---------------------------------------------------------------------------

@@ -5,11 +5,22 @@ ESP32 + SPI-CAN (N CAN), and ESP32-P4-Nano. BMS logic stays MCU-agnostic; all pl
 divergence lives behind adapters.
 
 PRIMARY DRIVER: support packs LARGER than one stock BMW i3 (8 CSC / 96S) - target up to
-**120S**. 120S = 10 i3-style (12S) modules, which exceeds the 8-module cap. That cap is
-NATIVE-i3-specific (static IDs 0x3D1-0x3D8); the 0x080-polled variants (Mini-E / BMWI3BUS /
-PHEV) address modules by the ID low nibble and can carry MORE than 8 per bus (PHEV HW max 12).
-So 120S is reachable two ways, not mutually exclusive: raise the per-bus module cap for the
-polled variants (single bus), and/or split modules across the T-2CAN's two buses.
+**120S** (10 x 12S modules).
+
+KEY CONSTRAINT (CSC addressing): a CSC's CAN frames carry its module address in the ID
+(native i3 = dedicated IDs 0x3D1+n; polled variants = ID low nibble). Two CSCs with the SAME
+address transmit the SAME IDs -> a hard CAN collision. You can only put N modules on ONE bus
+if all N have UNIQUE addresses. Combining two stock packs (each fixed at addresses 1-8) gives
+DUPLICATE addresses -> they CANNOT share a bus. BMWI3BUS CSCs cannot be re-addressed by this
+firmware (the assign-ID flow is native-i3 only), so for Herb's packs the duplicates are real.
+
+Therefore 120S path = SPLIT ACROSS BUSES, one pack per bus (the T-2CAN's 2 buses), using the
+(bus,addr) identity: bus0 pack A (addr 1-8), bus1 pack B (addr 1-2) -> (0,1)..(0,8),(1,1),(1,2).
+Single-bus >8 is ONLY possible with genuinely unique addresses (e.g. re-addressed spare CSCs
+to 9,10), which is not available for BMWI3BUS here. The polled-variant ID space does have room
+for 16 addresses (low nibble) - that is necessary but NOT sufficient; unique addressing is the
+real gate. Raising the software cap (I3_MAX_MODS guard + TX poll-slot loop) is still needed so
+a bus can hold >8 uniquely-addressed modules, but it does not solve duplicate addresses.
 
 ## Invariants (hold at the end of every phase)
 - Builds clean on `env:t_can485`, boots, enumerates CSCs, TX SimpBMS frames unchanged.

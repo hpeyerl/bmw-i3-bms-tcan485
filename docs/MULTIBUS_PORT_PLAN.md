@@ -4,6 +4,13 @@ Goal: one firmware, one repo, runs on LilyGo T-CAN485 (1 CAN), T-2CAN (2 CAN), g
 ESP32 + SPI-CAN (N CAN), and ESP32-P4-Nano. BMS logic stays MCU-agnostic; all platform
 divergence lives behind adapters.
 
+PRIMARY DRIVER: support packs LARGER than one stock BMW i3 (8 CSC / 96S) - target up to
+**120S**. 120S = 10 i3-style (12S) modules, which exceeds the 8-module cap. That cap is
+NATIVE-i3-specific (static IDs 0x3D1-0x3D8); the 0x080-polled variants (Mini-E / BMWI3BUS /
+PHEV) address modules by the ID low nibble and can carry MORE than 8 per bus (PHEV HW max 12).
+So 120S is reachable two ways, not mutually exclusive: raise the per-bus module cap for the
+polled variants (single bus), and/or split modules across the T-2CAN's two buses.
+
 ## Invariants (hold at the end of every phase)
 - Builds clean on `env:t_can485`, boots, enumerates CSCs, TX SimpBMS frames unchanged.
 - No `#ifdef BOARD_*` in application logic - only in adapter files / pin_config / platformio.
@@ -128,6 +135,29 @@ evj55_contexts/CAN_architecture.md ("FUTURE IDEA").
   CAN ID) periodically + on change, on vehicleBus. Keep it a plain broadcast, not SDO.
 - Dashboard (evj55): decode + display the stuck-contactor / weld status.
 - Accept: asserting a weld-sense input shows up on the dashboard within one broadcast period.
+
+## Phase 11 - BMW PHEV variant + module-geometry generalization (the >8-module / 120S enabler)
+BMW PHEV (SP06/SP41/SP44) CSCs are CAN, 0x080-polled - SAME family as Mini-E/BMWI3BUS, so the
+protocol drops in as another CSC_VARIANT_BMWPHEV (decode branch + 50ms TX poll) with NO loop/
+dispatch restructuring; its cell encoding is identical to Mini-E (lo+(hi&0x3F)*256 mV, 6
+sub-frames, framesRx==0x3F). Reference: ~/GitHub/M5Dial-BMS (src/bms_config.h + CANManager).
+The real work is GEOMETRY - PHEV breaks the hardcoded i3 dimensions, and this is also what
+unlocks 120S:
+- i3 = 12 cells / 2 temps / 8 modules-per-bus; PHEV = 16 cells / 4 temps / up to 12/bus (SP44
+  is 8 cells x 12 modules). 120S = 10x12S i3 modules.
+- Generalize the fixed dims: size per-module arrays to the max (BMSModule cellVolt[16],
+  temperatures[4]; I3SlaveData cellV[16]/temp[4]); make cells_per_module / temps_per_module
+  VARIABLE (per variant/module) instead of the BMW_I3_CELLS_PER_MOD(12)/hardcoded-2 constants
+  used in BMSModuleManager loops, SdoServer topology, and the decode.
+- Raise the per-bus module cap above 8 for the polled variants (BMW_I3_MAX_MODS / I3_MAX_MODS /
+  MODULE_GINDEX stride / MAX_MODULES_TOTAL). Native-i3 static-ID variant stays 8/bus.
+- SDO contract already supports this: 0x2000 has cells_per_module/temps_per_module fields - BMS
+  side just stops hardcoding 12/2. Caveat: a MIXED-geometry pack (PHEV 16S + i3 12S together)
+  strains those single topology fields; decide if that's ever wanted.
+- Mixing: PHEV cells 0x120-0x17F overlap Mini-E/BMWI3BUS -> same-bus mixing still out; one
+  variant per bus (different buses fine).
+- Accept: a 120S pack (10 i3-style modules, single-bus with raised cap and/or split across the
+  T-2CAN's 2 buses) enumerates and reports correctly; a PHEV pack reports 16 cells / 4 temps.
 
 ## Sequencing notes
 - Phases 1-3 are pure refactors on existing hardware - land and validate on t_can485 before

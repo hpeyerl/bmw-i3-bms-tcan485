@@ -26,6 +26,7 @@
 #if MAX_CAN_BUSES > 1
 #include "can/Mcp2515Backend.h"
 #endif
+#include "SdoServer.h"
 
 // BMW i3 staging data - populated by CAN RX task, read by BMSModuleManager
 #define I3_MAX_MODS     9   // index 0 unused; 1..8 = module address
@@ -129,6 +130,9 @@ private:
     // Unassigned CSC enumeration state
     bool    unassignedSeen;
     uint8_t unassignedDMC[8];
+
+    // CANopen SDO server (node 5) for the evj55 dashboard
+    SdoServer sdoServer;
 
     static void rxTaskFn(void *param);
 };

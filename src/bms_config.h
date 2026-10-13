@@ -62,6 +62,15 @@
 #define MODULE_GINDEX(bus, addr) ((bus) * BMW_I3_MAX_MODS + (addr))
 
 // ---------------------------------------------------------------------------
+// SDO server (CANopen-style) - lets the evj55 dashboard pull cell/pack detail.
+// Request-response only; responds on the vehicle bus. See SdoServer.{h,cpp} and
+// evj55_contexts/BMS_SDO_CONTEXT.md for the object dictionary.
+// ---------------------------------------------------------------------------
+#define SDO_NODE_ID             5
+#define SDO_SERVER_RX_COB       (0x600 + SDO_NODE_ID)  // 0x605  client -> BMS (request)
+#define SDO_SERVER_TX_COB       (0x580 + SDO_NODE_ID)  // 0x585  BMS -> client (response)
+
+// ---------------------------------------------------------------------------
 // CAN-based charger/inverter heartbeat detection
 // Balancing is paused while a charger or inverter heartbeat is not seen.
 // Default ID: 0x305 (LEM CAB300 current sensor / Victron heartbeat)

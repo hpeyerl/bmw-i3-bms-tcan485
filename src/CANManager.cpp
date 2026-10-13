@@ -170,6 +170,13 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
         }
     }
 
+    // SDO server request (CANopen) - vehicle bus only. Responds on 0x585.
+    if (bus == settings.vehicleBus && id == SDO_SERVER_RX_COB) {
+        externalDeviceSeen = true;
+        sdoServer.handleRequest(msg.data, dlc);
+        return;
+    }
+
     // BMW i3 cell voltage frames 0x3D1..0x3D8 (native BMWi3 variant only)
     if (v == CSC_VARIANT_BMWI3 &&
         id >= BMW_I3_CELL_BASE && id <= (BMW_I3_CELL_BASE + BMW_I3_MAX_MODS - 1)) {

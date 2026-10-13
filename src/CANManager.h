@@ -23,6 +23,9 @@
 #include "bms_config.h"
 #include "can/ICanBackend.h"
 #include "can/TwaiBackend.h"
+#if MAX_CAN_BUSES > 1
+#include "can/Mcp2515Backend.h"
+#endif
 
 // BMW i3 staging data - populated by CAN RX task, read by BMSModuleManager
 #define I3_MAX_MODS     9   // index 0 unused; 1..8 = module address
@@ -90,6 +93,9 @@ private:
     // would be SPI backends (Phase 4b). backends[b] == nullptr if bus b is absent.
     // One RX task per bus; rxCtx carries each task's (this, bus).
     TwaiBackend  twaiBackend;
+#if MAX_CAN_BUSES > 1
+    Mcp2515Backend mcpBackend[MAX_CAN_BUSES];   // only SPI-bus entries are used
+#endif
     ICanBackend *backends[MAX_CAN_BUSES];
     TaskHandle_t rxTaskHandles[MAX_CAN_BUSES];
     struct RxCtx { CANManager *self; int bus; };

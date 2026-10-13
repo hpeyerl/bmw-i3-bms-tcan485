@@ -53,7 +53,11 @@
 // (MAX_CAN_BUSES == 1) g == addr, so behaviour is identical to the old code.
 // MAX_CAN_BUSES is the compile-time cap; Phase 4 raises it for SPI backends.
 // ---------------------------------------------------------------------------
-#define MAX_CAN_BUSES           1
+#if defined(BOARD_T2CAN)
+#define MAX_CAN_BUSES           2       // native TWAI (bus 0) + MCP2515 (bus 1)
+#else
+#define MAX_CAN_BUSES           1       // single native TWAI (T-CAN485 etc.)
+#endif
 #define MAX_MODULES_TOTAL       (MAX_CAN_BUSES * BMW_I3_MAX_MODS)
 #define MODULE_GINDEX(bus, addr) ((bus) * BMW_I3_MAX_MODS + (addr))
 

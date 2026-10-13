@@ -28,6 +28,13 @@ struct CanBackendConfig {
     int      txPin;      // TWAI TX GPIO  (unused by SPI backends)
     int      rxPin;      // TWAI RX GPIO  (unused by SPI backends)
     uint32_t baud;       // bit rate, e.g. 500000
+    // MCP2515-over-SPI backends only (unused by TWAI):
+    int      csPin;      // chip select
+    int      intPin;     // interrupt (-1 = poll only)
+    int      sckPin;
+    int      misoPin;
+    int      mosiPin;
+    uint32_t oscFreq;    // crystal, e.g. 16000000
 };
 
 // Result of a poll() call made when receive() times out. Lets the backend own

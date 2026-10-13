@@ -50,21 +50,37 @@ bool CANManager::begin()
             }
             backends[b] = &twaiBackend;
             twaiUsed    = true;
+        } else if (def.transport == CAN_MCP2515) {
+#if MAX_CAN_BUSES > 1
+            backends[b] = &mcpBackend[b];
+#else
+            Logger::error("CAN%d: MCP2515 requires MAX_CAN_BUSES>1", b);
+            continue;
+#endif
         } else {
-            Logger::error("CAN%d: transport %d not implemented yet (Phase 4b)",
-                          b, (int)def.transport);
+            Logger::error("CAN%d: unknown transport %d", b, (int)def.transport);
             continue;
         }
-        CanBackendConfig cfg;
-        cfg.txPin = def.txPin;
-        cfg.rxPin = def.rxPin;
-        cfg.baud  = def.baud;
+        CanBackendConfig cfg = {};
+        cfg.txPin   = def.txPin;
+        cfg.rxPin   = def.rxPin;
+        cfg.baud    = def.baud;
+        cfg.csPin   = def.csPin;
+        cfg.intPin  = def.intPin;
+        cfg.sckPin  = def.sckPin;
+        cfg.misoPin = def.misoPin;
+        cfg.mosiPin = def.mosiPin;
+        cfg.oscFreq = def.oscFreq;
         if (!backends[b]->begin(cfg)) {   // backend logs the specific failure
             backends[b] = nullptr;
             continue;
         }
-        Logger::info("CAN%d started: TX=GPIO%d RX=GPIO%d %ukbps",
-                     b, def.txPin, def.rxPin, (unsigned)(def.baud / 1000));
+        if (def.transport == CAN_TWAI)
+            Logger::info("CAN%d started (TWAI): TX=GPIO%d RX=GPIO%d %ukbps",
+                         b, def.txPin, def.rxPin, (unsigned)(def.baud / 1000));
+        else
+            Logger::info("CAN%d started (MCP2515): CS=GPIO%d INT=GPIO%d %ukbps",
+                         b, def.csPin, def.intPin, (unsigned)(def.baud / 1000));
         anyUp = true;
     }
     if (!anyUp) return false;

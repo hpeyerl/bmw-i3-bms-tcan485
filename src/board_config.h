@@ -28,6 +28,9 @@ struct CanBusDef {
     int          rxPin;          // TWAI
     int          csPin;          // MCP2515 chip select
     int          intPin;         // MCP2515 interrupt
+    int          sckPin;         // MCP2515 SPI clock
+    int          misoPin;        // MCP2515 SPI MISO
+    int          mosiPin;        // MCP2515 SPI MOSI
     uint32_t     oscFreq;        // MCP2515 crystal, Hz
     uint32_t     baud;           // bit rate
     uint8_t      defaultVariant; // seeds NVS busVariant[] on factory reset
@@ -39,7 +42,18 @@ struct CanBusDef {
 #if defined(BOARD_TCAN485)
 // LilyGo T-CAN485: single native TWAI bus.
 static const CanBusDef kBuses[] = {
-    { CAN_TWAI, PIN_CAN_TX, PIN_CAN_RX, -1, -1, 0, CAN_BAUD_RATE, DEFAULT_CSC_VARIANT },
+    { CAN_TWAI, PIN_CAN_TX, PIN_CAN_RX, -1, -1, -1, -1, -1, 0, CAN_BAUD_RATE, DEFAULT_CSC_VARIANT },
+};
+static const uint8_t kDefaultVehicleBus = 0;
+
+#elif defined(BOARD_T2CAN)
+// LilyGo T-2CAN: native TWAI (bus 0, vehicle) + MCP2515-over-SPI (bus 1, private CSC).
+// Pin map per hardware: TWAI TX=IO6 RX=IO7; MCP2515 CS=IO10 INT=IO8 SCK=IO12 MISO=IO13
+// MOSI=IO11, 16 MHz crystal. defaultVariant seeds NVS - set for the BMWI3BUS packs;
+// change per bus at runtime with CANx_VARIANT=n.
+static const CanBusDef kBuses[] = {
+    { CAN_TWAI,    6, 7, -1, -1, -1, -1, -1,        0, CAN_BAUD_RATE, CSC_VARIANT_BMWI3BUS },
+    { CAN_MCP2515, -1, -1, 10, 8, 12, 13, 11, 16000000UL, CAN_BAUD_RATE, CSC_VARIANT_BMWI3BUS },
 };
 static const uint8_t kDefaultVehicleBus = 0;
 

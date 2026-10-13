@@ -91,9 +91,50 @@ Independent of the CAN work; do not fold into the bus refactor.
   bring-up (reference only, not a merge).
 - Accept: P4-Nano boots, serves the WiFi UI via companion, drives >=1 native CAN bus.
 
+## Phase 8 - BMW Hybrid CSC variant (CAN, rides the existing variant axis)
+Another BMW CSC family that speaks its own CAN protocol. NOT a new axis - it is just a new
+`CSC_VARIANT_BMWHYBRID` plus a decode path in processRxFrame (and a TX command if the
+protocol needs polling), exactly like BMWI3BUS. Selectable per bus via `CANx_VARIANT=n`.
+- Lift: reverse-engineer / confirm the Hybrid CAN frame layout, then add the variant.
+- No change to identity, config, or storage - the per-bus variant model already covers it.
+- Accept: a Hybrid pack enumerates and reports cell V / temps on its bus.
+
+## Phase 9 - Heterogeneous module transports: ModuleSource abstraction (Tesla serial)
+Support mixing Tesla modules (serial/UART, ~612500 baud to Tesla BMBs) with the CAN CSCs in
+one pack. This is a NEW axis ABOVE ICanBackend - a transport at the acquisition layer, not a
+CAN protocol - so it does NOT fit the (bus, addr) / variant model.
+- Introduce a `ModuleSource` interface: `poll()` populates the shared BMSModule pool for the
+  slots it owns. `CanModuleSource` wraps today's CANManager/backends; `TeslaSerialModuleSource`
+  is the re-ported UART path.
+- BMSModuleManager already aggregates transport-agnostically; needs a source/slot-allocation
+  model since the global index g=bus*8+addr is CAN-specific.
+- Lift: (1) RE-PORT the Tesla UART acquisition (exists upstream TeslaBMS/SimpBMS: BMSUtil,
+  UART read/request-response framing - was removed from this fork, never validated here);
+  (2) a hardware serial link (isolated UART @ 612500 - check if the board's RS-485 transceiver
+  suits it or a separate level-shifter/isolator is needed).
+- Data model is ALREADY ready: BMSModule has variable numCells (Tesla ~6s, BMW 12s) + 2 temps,
+  so a mixed pack represents fine once both sources feed it.
+- Accept: a pack with both Tesla and BMW modules reports one unified pack summary.
+
+## Phase 10 - Contactor weld-detect -> CAN broadcast
+Sense the HV contactor weld-detect lines routed into the CAN box and broadcast their state
+on the vehicle bus for the evj55 dashboard to display. Already sketched in
+evj55_contexts/CAN_architecture.md ("FUTURE IDEA").
+- Hardware: the front-box weld-detect sense pins (InDtsch12 pin 8 HV+Welded / pin 9 HV-Welded)
+  are ~12V when active vs the 3.3V GPIO -> each needs conditioning: an OPTOCOUPLER (isolation,
+  preferred) or a resistor divider + clamp. Two channels into two spare GPIOs.
+- board_config: add the 2 weld-sense GPIOs per board (compile-time, like the CAN pins).
+- Firmware: debounce-read the 2 inputs; publish a weld/contactor-status frame (new manufacturer
+  CAN ID) periodically + on change, on vehicleBus. Keep it a plain broadcast, not SDO.
+- Dashboard (evj55): decode + display the stuck-contactor / weld status.
+- Accept: asserting a weld-sense input shows up on the dashboard within one broadcast period.
+
 ## Sequencing notes
 - Phases 1-3 are pure refactors on existing hardware - land and validate on t_can485 before
   any new silicon. Each is independently shippable (behavior-preserving).
 - Phase 4 is the first phase that needs the T-2CAN board in hand.
 - Phase 6 (SDO) and Phase 7 (P4) are parallelizable once 1-5 land; 6 needs the dynamic
   sizing from 2-5, 7 needs only the backend interface from 1.
+- Phase 8 (BMW Hybrid) is small and independent - just a new CAN variant, do it whenever the
+  protocol is decoded. Phase 9 (Tesla serial) is the heaviest and most independent: a new
+  acquisition axis gated on re-porting the UART code + a hardware serial path.

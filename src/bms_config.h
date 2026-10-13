@@ -24,7 +24,12 @@
 #define MAX_MODULE_ADDR          8      // BMW i3 max CSC count
 
 // ---------------------------------------------------------------------------
-// BMW i3 CSC CAN IDs
+// BMW i3 CSC CAN IDs  --  CSC_VARIANT_BMWI3 ONLY (the native BMW i3 scheme)
+//
+// IMPORTANT: these IDs do NOT apply to the Mini-E or BMWI3BUS variants. Those
+// use a completely different 0x080-command / 0x100-0x17F reply scheme - see the
+// "Mini-E / BMWI3BUS CSC CAN IDs" block below, and the authoritative decode in
+// CANManager::processRxFrame (which branches on the per-bus variant).
 //
 // Each CSC broadcasts three sub-frames per scan cycle:
 //   0x3D1+n  cell voltages  (4 cells per sub-frame, 2 bytes each, 1 mV/bit, big-endian)
@@ -112,22 +117,29 @@
 #define DEFAULT_CSC_VARIANT     CSC_VARIANT_BMWI3
 
 // ---------------------------------------------------------------------------
-// Mini-E / BMWI3BUS CSC CAN IDs
+// Mini-E / BMWI3BUS CSC CAN IDs  (CSC_VARIANT_MINIE / CSC_VARIANT_BMWI3BUS)
 //
-// Frame ID structure: bits [7:4] = message type, bits [3:0] = module address
-//   type 0x000 = status/error    (e.g. 0x100 = module 0 status)
-//   type 0x020 = cells 1-3       (e.g. 0x120 = module 0 cells 1-3)
-//   type 0x030 = cells 4-6       (e.g. 0x130 = module 0 cells 4-6)
-//   type 0x040 = cells 7-9       (e.g. 0x140 = module 0 cells 7-9)
-//   type 0x050 = cells 10-12     (e.g. 0x150 = module 0 cells 10-12)
-//   type 0x070 = temperatures    (e.g. 0x170 = module 0 temps)
+// Both are POLLED variants: the master sends command frames on 0x080-0x08F
+// (MINIE_CMD_BASE), CSCs reply with cell/temp/status frames whose LOW nibble is
+// the module address (capped at 8 modules/bus by BMW_I3_MAX_MODS). They share
+// the 0x080 command base and the 0x170-0x17F temperature range. Despite the
+// family resemblance the two are NOT interchangeable - the cell frame TYPE field
+// and the cell ENCODING differ:
 //
-// Mini-E uses module addresses 0xA-0xF (cell frames 0x0A0-0x15F)
-// BMWI3BUS uses module addresses 0x0-0x5 (cell frames 0x100-0x15F)
-// Both share the same command TX base and temperature range
+//   MINIE    : type = (id & 0x0F0) >> 4; cells in type 2..5 (ids 0x120-0x15F),
+//              3 cells/frame, value = lo + (hi & 0x3F) * 256 mV (hi < 0x40 gate).
+//              Temps 0x170-0x17F: data[0], data[1] each minus 40 degC.
+//   BMWI3BUS : type = (id & 0x1F0) >> 4; cells in type 0x12..0x15 (0x120-0x15F),
+//              3 cells/frame, value = little-endian 16-bit raw mV (0 < v < 5000).
+//              0x17N (type 0x17) = 4 NTC temps (val-40); 0x16N raw NTC; 0x10N HB.
 //
-// NOTE: 0x130 is both the BMW i3 wake frame AND module-0 cells-4-6 frame.
-//       In Mini-E/BMWI3BUS mode we do NOT send 0x130 as a wake frame.
+// Because their cell IDs OVERLAP (both 0x120-0x15F) with different encodings, a
+// single bus cannot carry both - pick one variant per bus (CANx_VARIANT=n).
+// Authoritative decode lives in CANManager::processRxFrame; keep it the source
+// of truth and treat this block as a summary.
+//
+// NOTE: 0x130 is both the BMW i3 (native) wake frame AND, here, a module cells
+//       frame. In Mini-E/BMWI3BUS mode we do NOT send 0x130 as a wake frame.
 // ---------------------------------------------------------------------------
 #define MINIE_CELL_BASE         0x0A0   // Mini-E: lowest cell frame ID
 #define BMWI3BUS_CELL_BASE      0x100   // BMWI3BUS: lowest cell frame ID

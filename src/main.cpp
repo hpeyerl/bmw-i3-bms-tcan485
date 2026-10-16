@@ -160,6 +160,12 @@ void setup()
     // Task WDT before Serial is even open (seen as TG1WDT_SYS_RESET boot loop).
     //delay(200);
 
+    // Board-specific peripheral bring-up. These pins/peripherals are T-CAN485-
+    // specific (boost converter, RS-485, contactor outputs, WS2812 on the RMT).
+    // Other boards (e.g. T-2CAN, an ESP32-S3 where GPIO22-25 do not even exist
+    // and FastLED's RMT path can hang) skip this until their own pin map is added
+    // to board_config/pin_config; CAN pins come from board_config kBuses[].
+#if defined(BOARD_TCAN485)
     // 1. Boost converter enable MUST be first - powers the SN65HVD231.
     //    Without this, CAN transceiver has no 3.3V supply.
     pinMode(PIN_BOOST_EN, OUTPUT);
@@ -191,15 +197,10 @@ void setup()
     // WARNING: PIN_WS2812 is defined as GPIO4, which on some T-CAN485 board
     // revisions is also the CAN RX pin. FastLED uses the RMT peripheral which
     // will conflict with TWAI on the same GPIO and cause an immediate WDT crash.
-    //
-    // LED is therefore DISABLED until you confirm your CAN GPIO assignment:
-    //   - If CAN RX = GPIO26 (not GPIO4): uncomment the three lines below.
-    //   - If CAN RX = GPIO4:              change PIN_WS2812 in pin_config.h
-    //                                     to a free GPIO before enabling.
-    //
     FastLED.addLeds<WS2812B, PIN_WS2812, GRB>(leds, WS2812_COUNT);
     FastLED.setBrightness(40);
     leds[0] = CRGB::Blue; FastLED.show();
+#endif // BOARD_TCAN485
 
     // 7. USB serial console (CH9102 bridge - no native USB CDC, skip !Serial wait)
     Serial.begin(115200);
@@ -345,6 +346,7 @@ void loop()
 // =============================================================================
 void updateLED()
 {
+#if defined(BOARD_TCAN485)
     int   n = bms.getNumModules();
     bool  f = bms.isFaultedState();
     bool  i = bms.getBalanceInhibit();
@@ -357,6 +359,7 @@ void updateLED()
 
     leds[0] = colour;
     FastLED.show();
+#endif // BOARD_TCAN485
 }
 
 // =============================================================================

@@ -47,15 +47,23 @@ static const CanBusDef kBuses[] = {
 };
 static const uint8_t kDefaultVehicleBus = 0;
 
-#elif defined(BOARD_T2CAN)
-// LilyGo T-2CAN-FD: native TWAI (bus 0, vehicle) + MCP2518FD-over-SPI (bus 1, CSC),
-// 2518FD run in classic CAN 2.0 mode. Pins: TWAI TX=IO6 RX=IO7; SPI CS=IO10 INT=IO8
-// SCK=IO12 MISO=IO13 MOSI=IO11. oscFreq = MCP2518FD crystal: VERIFY on hardware -
-// 40 MHz assumed (common FD module; could be 20 MHz). defaultVariant seeds NVS.
-// (A non-FD T-2CAN with a plain MCP2515 would use CAN_MCP2515 + its crystal here.)
+// LilyGo T-2CAN family: native TWAI (bus 0, vehicle) + SPI CAN (bus 1, CSC).
+// Identical pins on both variants - they differ ONLY in the bus-1 SPI controller
+// and its crystal. Pins: TWAI TX=IO6 RX=IO7; SPI CS=IO10 INT=IO8 SCK=IO12
+// MISO=IO13 MOSI=IO11. VERIFY the bus-1 crystal on hardware.
+#elif defined(BOARD_T2CAN_FD)
+// T-2CAN-FD: bus 1 = MCP2518FD run in classic CAN 2.0 mode. Crystal 40 MHz assumed.
 static const CanBusDef kBuses[] = {
     { CAN_TWAI,      6, 7, -1, -1, -1, -1, -1,        0, CAN_BAUD_RATE, CSC_VARIANT_BMWI3BUS },
     { CAN_MCP2518FD, -1, -1, 10, 8, 12, 13, 11, 40000000UL, CAN_BAUD_RATE, CSC_VARIANT_BMWI3BUS },
+};
+static const uint8_t kDefaultVehicleBus = 0;
+
+#elif defined(BOARD_T2CAN)
+// T-2CAN (non-FD): bus 1 = MCP2515. Crystal 16 MHz assumed.
+static const CanBusDef kBuses[] = {
+    { CAN_TWAI,    6, 7, -1, -1, -1, -1, -1,        0, CAN_BAUD_RATE, CSC_VARIANT_BMWI3BUS },
+    { CAN_MCP2515, -1, -1, 10, 8, 12, 13, 11, 16000000UL, CAN_BAUD_RATE, CSC_VARIANT_BMWI3BUS },
 };
 static const uint8_t kDefaultVehicleBus = 0;
 

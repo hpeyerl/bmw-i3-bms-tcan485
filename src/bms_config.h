@@ -58,8 +58,8 @@
 // (MAX_CAN_BUSES == 1) g == addr, so behaviour is identical to the old code.
 // MAX_CAN_BUSES is the compile-time cap; Phase 4 raises it for SPI backends.
 // ---------------------------------------------------------------------------
-#if defined(BOARD_T2CAN)
-#define MAX_CAN_BUSES           2       // native TWAI (bus 0) + MCP2515 (bus 1)
+#if defined(BOARD_T2CAN) || defined(BOARD_T2CAN_FD)
+#define MAX_CAN_BUSES           2       // native TWAI (bus 0) + SPI CAN (bus 1)
 #else
 #define MAX_CAN_BUSES           1       // single native TWAI (T-CAN485 etc.)
 #endif

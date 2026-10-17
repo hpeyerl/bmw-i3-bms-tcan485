@@ -16,8 +16,9 @@
 #include "pin_config.h"    // PIN_CAN_TX/RX, CAN_BAUD_RATE
 
 enum CanTransport {
-    CAN_TWAI    = 0,   // ESP32 native TWAI controller (one per classic ESP32)
-    CAN_MCP2515 = 1    // MCP2515 over SPI (added in Phase 4b)
+    CAN_TWAI     = 0,  // ESP32 native TWAI controller (one per classic ESP32)
+    CAN_MCP2515  = 1,  // MCP2515 over SPI (classic CAN)
+    CAN_MCP2518FD = 2  // MCP2518FD over SPI, run classic 2.0 (T-2CAN-FD)
 };
 
 // One physical CAN bus. TWAI uses tx/rxPin; MCP2515 uses cs/intPin + oscFreq
@@ -47,13 +48,14 @@ static const CanBusDef kBuses[] = {
 static const uint8_t kDefaultVehicleBus = 0;
 
 #elif defined(BOARD_T2CAN)
-// LilyGo T-2CAN: native TWAI (bus 0, vehicle) + MCP2515-over-SPI (bus 1, private CSC).
-// Pin map per hardware: TWAI TX=IO6 RX=IO7; MCP2515 CS=IO10 INT=IO8 SCK=IO12 MISO=IO13
-// MOSI=IO11, 16 MHz crystal. defaultVariant seeds NVS - set for the BMWI3BUS packs;
-// change per bus at runtime with CANx_VARIANT=n.
+// LilyGo T-2CAN-FD: native TWAI (bus 0, vehicle) + MCP2518FD-over-SPI (bus 1, CSC),
+// 2518FD run in classic CAN 2.0 mode. Pins: TWAI TX=IO6 RX=IO7; SPI CS=IO10 INT=IO8
+// SCK=IO12 MISO=IO13 MOSI=IO11. oscFreq = MCP2518FD crystal: VERIFY on hardware -
+// 40 MHz assumed (common FD module; could be 20 MHz). defaultVariant seeds NVS.
+// (A non-FD T-2CAN with a plain MCP2515 would use CAN_MCP2515 + its crystal here.)
 static const CanBusDef kBuses[] = {
-    { CAN_TWAI,    6, 7, -1, -1, -1, -1, -1,        0, CAN_BAUD_RATE, CSC_VARIANT_BMWI3BUS },
-    { CAN_MCP2515, -1, -1, 10, 8, 12, 13, 11, 16000000UL, CAN_BAUD_RATE, CSC_VARIANT_BMWI3BUS },
+    { CAN_TWAI,      6, 7, -1, -1, -1, -1, -1,        0, CAN_BAUD_RATE, CSC_VARIANT_BMWI3BUS },
+    { CAN_MCP2518FD, -1, -1, 10, 8, 12, 13, 11, 40000000UL, CAN_BAUD_RATE, CSC_VARIANT_BMWI3BUS },
 };
 static const uint8_t kDefaultVehicleBus = 0;
 

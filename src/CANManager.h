@@ -25,6 +25,7 @@
 #include "can/TwaiBackend.h"
 #if MAX_CAN_BUSES > 1
 #include "can/Mcp2515Backend.h"
+#include "can/Mcp2518fdBackend.h"
 #endif
 #include "SdoServer.h"
 
@@ -95,7 +96,8 @@ private:
     // One RX task per bus; rxCtx carries each task's (this, bus).
     TwaiBackend  twaiBackend;
 #if MAX_CAN_BUSES > 1
-    Mcp2515Backend mcpBackend[MAX_CAN_BUSES];   // only SPI-bus entries are used
+    Mcp2515Backend   mcpBackend[MAX_CAN_BUSES];     // CAN_MCP2515 buses
+    Mcp2518fdBackend mcp2518Backend[MAX_CAN_BUSES]; // CAN_MCP2518FD buses
 #endif
     ICanBackend *backends[MAX_CAN_BUSES];
     TaskHandle_t rxTaskHandles[MAX_CAN_BUSES];

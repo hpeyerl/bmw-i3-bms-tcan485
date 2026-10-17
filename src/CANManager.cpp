@@ -57,6 +57,13 @@ bool CANManager::begin()
             Logger::error("CAN%d: MCP2515 requires MAX_CAN_BUSES>1", b);
             continue;
 #endif
+        } else if (def.transport == CAN_MCP2518FD) {
+#if MAX_CAN_BUSES > 1
+            backends[b] = &mcp2518Backend[b];
+#else
+            Logger::error("CAN%d: MCP2518FD requires MAX_CAN_BUSES>1", b);
+            continue;
+#endif
         } else {
             Logger::error("CAN%d: unknown transport %d", b, (int)def.transport);
             continue;
@@ -79,8 +86,9 @@ bool CANManager::begin()
             Logger::info("CAN%d started (TWAI): TX=GPIO%d RX=GPIO%d %ukbps",
                          b, def.txPin, def.rxPin, (unsigned)(def.baud / 1000));
         else
-            Logger::info("CAN%d started (MCP2515): CS=GPIO%d INT=GPIO%d %ukbps",
-                         b, def.csPin, def.intPin, (unsigned)(def.baud / 1000));
+            Logger::info("CAN%d started (%s): CS=GPIO%d INT=GPIO%d %ukbps",
+                         b, def.transport == CAN_MCP2518FD ? "MCP2518FD" : "MCP2515",
+                         def.csPin, def.intPin, (unsigned)(def.baud / 1000));
         anyUp = true;
     }
     if (!anyUp) return false;

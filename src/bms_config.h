@@ -24,26 +24,15 @@
 #define MAX_MODULE_ADDR          8      // BMW i3 max CSC count
 
 // ---------------------------------------------------------------------------
-// BMW i3 CSC CAN IDs  --  CSC_VARIANT_BMWI3 ONLY (the native BMW i3 scheme)
-//
-// IMPORTANT: these IDs do NOT apply to the Mini-E or BMWI3BUS variants. Those
-// use a completely different 0x080-command / 0x100-0x17F reply scheme - see the
-// "Mini-E / BMWI3BUS CSC CAN IDs" block below, and the authoritative decode in
-// CANManager::processRxFrame (which branches on the per-bus variant).
-//
-// Each CSC broadcasts three sub-frames per scan cycle:
-//   0x3D1+n  cell voltages  (4 cells per sub-frame, 2 bytes each, 1 mV/bit, big-endian)
-//   0x3B1+n  temperatures   (2 bytes each, 0.1 degC/bit, signed 16-bit, big-endian)
-//
-// Module index n = 0..7  (CSC address 1..8 maps to IDs 0x3D1..0x3D8 / 0x3B1..0x3B8)
-//
-// Enumeration / management frames:
+// BMW i3 CSC enumeration / management frames (TX, used by the sendI3* helpers).
+// The i3 cell/temp PROTOCOL is the polled 0x080 / 0x100-0x17F scheme - see the
+// "BMW i3 CSC CAN IDs" block below + CANManager::processRxFrame. A former
+// 0x3D1-0x3D8 "native" scheme was REMOVED: inherited from an upstream fork,
+// it matched no real i3 CSC and never worked on hardware.
 //   0x0A0  broadcast commands (find unassigned, assign ID, reset)
 //   0x0B0  balance reset broadcast
-//   0x130  wake frame (sent by master at startup)
+//   0x130  wake frame (Mini-E only; the i3 bus variant polls instead)
 // ---------------------------------------------------------------------------
-#define BMW_I3_CELL_BASE        0x3D1
-#define BMW_I3_TEMP_BASE        0x3B1
 #define BMW_I3_WAKE_ID          0x130
 #define BMW_I3_CMD_ID           0x0A0
 #define BMW_I3_BAL_RESET_ID     0x0B0
@@ -110,14 +99,14 @@
 // ---------------------------------------------------------------------------
 // CSC variant selection
 // ---------------------------------------------------------------------------
-#define CSC_VARIANT_BMWI3       0   // BMW i3 CSC  (0x3D1-0x3D8 / 0x3B1-0x3B8)
+// value 0 retired (was a fabricated 0x3D1-0x3D8 scheme that matched no real i3 CSC)
 #define CSC_VARIANT_MINIE       1   // Mini-E CSC  (0x080 cmd / 0x0A0-0x15F cells / 0x170-0x17F temps)
-#define CSC_VARIANT_BMWI3BUS    2   // BMW i3 bus CSC (0x080 cmd / 0x100-0x15F cells / 0x170-0x17F temps)
+#define CSC_VARIANT_BMWI3       2   // BMW i3 CSC  (0x080 cmd / 0x100-0x17F; real, confirmed vs SME)
 #define CSC_VARIANT_NONE        3   // vehicle-only bus: no CSCs, skip all CSC frame decode
 #define DEFAULT_CSC_VARIANT     CSC_VARIANT_BMWI3
 
 // ---------------------------------------------------------------------------
-// Mini-E / BMWI3BUS CSC CAN IDs  (CSC_VARIANT_MINIE / CSC_VARIANT_BMWI3BUS)
+// Mini-E / BMWI3 CSC CAN IDs  (CSC_VARIANT_MINIE / CSC_VARIANT_BMWI3)
 //
 // Both are POLLED variants: the master sends command frames on 0x080-0x08F
 // (MINIE_CMD_BASE), CSCs reply with cell/temp/status frames whose LOW nibble is
@@ -129,7 +118,7 @@
 //   MINIE    : type = (id & 0x0F0) >> 4; cells in type 2..5 (ids 0x120-0x15F),
 //              3 cells/frame, value = lo + (hi & 0x3F) * 256 mV (hi < 0x40 gate).
 //              Temps 0x170-0x17F: data[0], data[1] each minus 40 degC.
-//   BMWI3BUS : type = (id & 0x1F0) >> 4; cells in type 0x12..0x15 (0x120-0x15F),
+//   BMWI3 : type = (id & 0x1F0) >> 4; cells in type 0x12..0x15 (0x120-0x15F),
 //              3 cells/frame, value = little-endian 16-bit raw mV (0 < v < 5000).
 //              0x17N (type 0x17) = 4 NTC temps (val-40); 0x16N raw NTC; 0x10N HB.
 //
@@ -139,12 +128,12 @@
 // of truth and treat this block as a summary.
 //
 // NOTE: 0x130 is both the BMW i3 (native) wake frame AND, here, a module cells
-//       frame. In Mini-E/BMWI3BUS mode we do NOT send 0x130 as a wake frame.
+//       frame. In Mini-E/BMWI3 mode we do NOT send 0x130 as a wake frame.
 // ---------------------------------------------------------------------------
 #define MINIE_CELL_BASE         0x0A0   // Mini-E: lowest cell frame ID
-#define BMWI3BUS_CELL_BASE      0x100   // BMWI3BUS: lowest cell frame ID
+#define BMWI3_CELL_BASE      0x100   // BMWI3: lowest cell frame ID
 #define MINIE_CELL_MAX          0x15F   // Mini-E: highest cell frame ID
-#define BMWI3BUS_FRAME_MAX      0x1FF   // BMWI3BUS: covers 0x100-0x1FF (cells/temp/status)
+#define BMWI3_FRAME_MAX      0x1FF   // BMWI3: covers 0x100-0x1FF (cells/temp/status)
 #define MINIE_TEMP_BASE         0x170   // Mini-E temperature frames
 #define MINIE_TEMP_MAX          0x17F
 #define MINIE_CMD_BASE          0x080   // TX command base (both variants)
@@ -221,7 +210,7 @@ typedef struct {
     uint8_t  canInhibitEnabled;
     uint32_t chargerHeartbeatID;
     uint8_t  batteryID_u8;   // redundant field kept for struct padding alignment
-    // Per-bus CSC protocol (0=BMW i3, 1=Mini-E, 2=BMWI3BUS, 3=none). busVariant[0]
+    // Per-bus CSC protocol (0=BMW i3, 1=Mini-E, 2=BMWI3, 3=none). busVariant[0]
     // sits where the old scalar CSCvariant was. vehicleBus = index of the bus that
     // carries vehicle-facing traffic (Victron/SimpBMS summary TX, SDO, charger HB).
     uint8_t  busVariant[MAX_CAN_BUSES];

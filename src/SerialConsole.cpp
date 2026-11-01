@@ -119,7 +119,7 @@ void SerialConsole::printMenu()
     Logger::console("  LOGLEVEL=N       0=debug 1=info 2=warn 3=error 4=off [%d]", settings.logLevel);
     Logger::console("  CANINHIBIT=0/1   CAN-based balance inhibit [%s]", settings.canInhibitEnabled ? "ON" : "OFF");
     Logger::console("  CHGID=0xNNN      Charger heartbeat CAN ID [0x%03X]", settings.chargerHeartbeatID);
-    Logger::console("  CANx_VARIANT=0/1/2/3  per-bus CSC: 0=i3 1=MiniE 2=BMWI3BUS 3=none [can0=%d]", settings.busVariant[0]);
+    Logger::console("  CANx_VARIANT=1/2/3  per-bus CSC: 1=MiniE 2=i3 3=none [can0=%d]", settings.busVariant[0]);
     Logger::console("  VEHICLE_BUS=N    bus carrying vehicle/summary/SDO traffic [%d]", settings.vehicleBus);
     Logger::console("  REBOOT           Reboot the device\n");
 
@@ -405,13 +405,13 @@ void SerialConsole::handleConfigCmd()
         int bus = cmdString.substring(3, cmdString.length() - 8).toInt();
         if (bus < 0 || bus >= MAX_CAN_BUSES) {
             Logger::console("Invalid bus (0-%d)", MAX_CAN_BUSES - 1);
-        } else if (newValue >= CSC_VARIANT_BMWI3 && newValue <= CSC_VARIANT_NONE) {
+        } else if (newValue >= CSC_VARIANT_MINIE && newValue <= CSC_VARIANT_NONE) {
             settings.busVariant[bus] = (uint8_t)newValue;
             needSave = true;
-            const char *names[] = {"BMW i3 (0x3D1-0x3D8)", "Mini-E (0x0A0-0x15F)",
-                                   "BMWI3BUS (0x100-0x15F)", "none"};
+            const char *names[] = {"(retired)", "Mini-E (0x0A0-0x15F)",
+                                   "BMW i3 (0x100-0x17F)", "none"};
             Logger::console("CAN%d variant: %d=%s", bus, newValue, names[newValue]);
-        } else Logger::console("Invalid: 0=i3, 1=Mini-E, 2=BMWI3BUS, 3=none");
+        } else Logger::console("Invalid: 1=Mini-E, 2=BMW i3, 3=none");
     }
     else if (cmdString == "VEHICLE_BUS") {
         if (newValue >= 0 && newValue < MAX_CAN_BUSES) {

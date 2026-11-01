@@ -5,7 +5,7 @@ A battery management system firmware for reusing BMW i3 Cell Supervision Circuit
 Based on the [SimpBMS](https://github.com/Tom-evnut/SimpBMS) architecture by Tom-evnut, ported from Teensy 3.2 to ESP32 with a fully reverse-engineered BMW i3 CSC protocol.
 
 ## Note
-A note about the BMWI3BUS Variant.  A number of BMWI3 battery packs were bought at the receivership auction of Vicinity Motor Corp.  It appears that a transit bus they were working on had 4 of these packs in it and 3 of these 120aH packs were purchased.  It was discovered that the SME and CSC's were different from a standard BMW i3 SME/CSCs.   So this repository has an additional CSCVariant for these oddball packs.  The hardware in the packs appears identical but the firmware on the SME and CSC's appears to be different.
+A note about the BMWI3 Variant.  A number of BMWI3 battery packs were bought at the receivership auction of Vicinity Motor Corp.  It appears that a transit bus they were working on had 4 of these packs in it and 3 of these 120aH packs were purchased.  It was discovered that the SME and CSC's were different from a standard BMW i3 SME/CSCs.   So this repository has an additional CSCVariant for these oddball packs.  The hardware in the packs appears identical but the firmware on the SME and CSC's appears to be different.
 
 The CSCVariant=BMSI3BUS can messages were decoded using Claude and code was made by Claude with steering/review/auditing by me (hpeyerl@).
 
@@ -20,10 +20,9 @@ The CSCVariant=BMSI3BUS can messages were decoded using Claude and code was made
 - Serial console for configuration and diagnostics
 - NVS-backed settings with XOR checksum validation
 - Supports CSC variants, selectable **per CAN bus** at runtime (`CANx_VARIANT=n`):
-  - `BMWI3` — Original BMW i3 CSC (different CAN ID scheme, default)
-  - `MINIE` — BMW Mini-E CSC modules
-  - `BMWI3BUS` — BMW i3 pack CSC modules (confirmed working)
-  - `NONE` — vehicle-only bus with no CSCs (skips CSC frame decode)
+  - `MINIE` (1) — BMW Mini-E CSC modules
+  - `BMWI3` (2) — BMW i3 CSC modules, polled 0x080 / 0x100–0x17F (default; confirmed vs the SME)
+  - `NONE`  (3) — vehicle-only bus with no CSCs (skips CSC frame decode)
 
 ---
 
@@ -98,7 +97,7 @@ The CSC modules daisy-chain from one to the next. Per the SimpBMS manual (p.16):
 
 NOTE: The Lilygo T-CAN485 has an onboard termination resistor.  If using this with a Zombieverter, you will need to be careful about wiring because the Zombieverter also has onboard termination.
 
-## Protocol — BMWI3BUS Variant
+## Protocol — BMWI3 Variant
 
 Reverse engineered from SME (battery management ECU) CAN captures.
 
@@ -158,7 +157,7 @@ Key commands:
 | Command | Function |
 |---------|----------|
 | `s` | Enter settings menu |
-| `CSCVARIANT 0/1/2` | Set CSC variant (0=BMWI3, 1=MiniE, 2=BMWI3BUS) |
+| `CANx_VARIANT=n` | Per-bus CSC variant (1=MiniE, 2=i3, 3=none) |
 | `OVERV <mV>` | Over-voltage setpoint per cell |
 | `UNDERV <mV>` | Under-voltage setpoint per cell |
 | `OVERT <C>` | Over-temperature setpoint |

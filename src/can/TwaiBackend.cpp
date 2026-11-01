@@ -24,7 +24,7 @@ bool TwaiBackend::installAndStart()
         (gpio_num_t)cfg_.rxPin,
         TWAI_MODE_NORMAL
     );
-    g.tx_queue_len = 8;    // one full BMWI3BUS burst
+    g.tx_queue_len = 8;    // one full BMWI3 burst
     g.rx_queue_len = 32;   // headroom for 8 CSCs broadcasting
     twai_timing_config_t t = timingFor(cfg_.baud);
     twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();

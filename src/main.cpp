@@ -295,7 +295,7 @@ void loop()
 
     if (can.isRunning()) {
         // --- Per-bus CSC command sequencer. Each CSC bus is polled according to
-        //     its own variant and cadence (Mini-E ~2ms, BMWI3BUS ~24ms). ---
+        //     its own variant and cadence (Mini-E ~2ms, BMWI3 ~24ms). ---
         static uint32_t lastMiniECmd[MAX_CAN_BUSES] = {0};
         static bool     bmwReadyToTx[MAX_CAN_BUSES] = {false};
         static uint32_t lastBMWCmd[MAX_CAN_BUSES]   = {0};
@@ -307,7 +307,7 @@ void loop()
                     lastMiniECmd[b] = now;
                     can.sendMiniECommand(b);
                 }
-            } else if (v == CSC_VARIANT_BMWI3BUS) {
+            } else if (v == CSC_VARIANT_BMWI3) {
                 // Wait for this bus's CSC heartbeat before the first TX burst, then
                 // send every 24ms. Prevents TX errors into an empty/unstable bus.
                 if (!bmwReadyToTx[b]) {
@@ -321,7 +321,7 @@ void loop()
                 }
                 if (bmwReadyToTx[b] && now - lastBMWCmd[b] >= 24) {
                     lastBMWCmd[b] = now;
-                    can.sendBMWI3BUSCommand(b);
+                    can.sendBMWI3Command(b);
                 }
             }
         }
@@ -418,7 +418,8 @@ static void sanitizeSettings()
     settings.canInhibitEnabled = settings.canInhibitEnabled ? 1 : 0;
     settings.IgnoreTemp       = settings.IgnoreTemp       ? 1 : 0;
     for (int b = 0; b < MAX_CAN_BUSES; b++)
-        if (settings.busVariant[b] > CSC_VARIANT_NONE) settings.busVariant[b] = DEFAULT_CSC_VARIANT;
+        if (settings.busVariant[b] < CSC_VARIANT_MINIE || settings.busVariant[b] > CSC_VARIANT_NONE)
+            settings.busVariant[b] = DEFAULT_CSC_VARIANT;   // clamps the retired value 0 too
     if (settings.vehicleBus >= MAX_CAN_BUSES) settings.vehicleBus = 0;
 
     // Parallel strings must be at least 1 to avoid divide-by-zero

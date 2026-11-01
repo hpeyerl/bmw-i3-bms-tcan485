@@ -5,11 +5,10 @@
 // TX (SimpBMS protocol): frames 0x351/355/356/35A/35E/35F every 1 s
 // RX (FreeRTOS task on Core 0):
 //   - Charger/inverter heartbeat detection -> balance inhibit
-//   BMW i3 variant:
-//     - Cell voltage frames  0x3D1-0x3D8 (3 sub-frames per cycle)
-//     - Temperature frames   0x3B1-0x3B8
-//     - Enumeration replies  0x4A0
-//   Mini-E variant:
+//   BMW i3 variant (polled; confirmed vs the real SME):
+//     - Command TX           0x080-0x087 (C7 10 00 ..) every 24 ms
+//     - Cell frames          0x12N-0x15N (LE 16-bit mV); temps 0x17N; status 0x10N/1CN/1DN
+//   Mini-E variant (polled):
 //     - Cell voltage frames  0x0A0-0x15F (lower nibble=mod, upper nibble=type)
 //     - Temperature frames   0x170-0x17F
 //     - Command TX           0x080|nextmes (sent every loop iteration)
@@ -61,9 +60,9 @@ public:
     // TX - Mini-E periodic command (CSC_VARIANT_MINIE, called from main loop per bus)
     void sendMiniECommand(int bus);
 
-    // TX - BMWI3BUS periodic command (CSC_VARIANT_BMWI3BUS, called from main loop per bus)
+    // TX - BMWI3 periodic command (CSC_VARIANT_BMWI3, called from main loop per bus)
     // Sends confirmed SME format: C7 10 00 50 20 00 [counter] [CRC] on 0x080-0x087
-    void sendBMWI3BUSCommand(int bus);
+    void sendBMWI3Command(int bus);
 
     // TX - generic frame on a specific bus
     void sendFrame(int bus, uint32_t id, const uint8_t *data, uint8_t len, bool extended = false);
@@ -126,8 +125,8 @@ private:
     // Mini-E CRC8 helper
     uint8_t  miniEChecksum(uint32_t msgId, const uint8_t *buf, uint8_t len, uint8_t idx);
 
-    // BMWI3BUS command counter (per bus, independent of miniE_mescycle)
-    uint16_t bmwI3Bus_counter[MAX_CAN_BUSES]; // cycle count: 0-3=init, 4+=steady state
+    // BMWI3 command counter (per bus, independent of miniE_mescycle)
+    uint16_t bmwI3_counter[MAX_CAN_BUSES]; // cycle count: 0-3=init, 4+=steady state
 
     // Unassigned CSC enumeration state
     bool    unassignedSeen;

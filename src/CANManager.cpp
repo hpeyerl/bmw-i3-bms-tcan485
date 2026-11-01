@@ -30,7 +30,7 @@ CANManager::CANManager()
         miniE_nextmes[b]   = 0;
         miniE_mescycle[b]  = 0;
         miniE_testcycle[b] = 0;
-        bmwI3Bus_counter[b] = 0;
+        bmwI3_counter[b] = 0;
     }
 }
 
@@ -101,11 +101,11 @@ bool CANManager::begin()
         snprintf(name, sizeof(name), "CAN_RX%d", b);
         xTaskCreatePinnedToCore(rxTaskFn, name, 4096, &rxCtx[b], 5, &rxTaskHandles[b], 0);
     }
-    // Wake CSCs on each native-i3 / Mini-E bus (BMWI3BUS and NONE do not wake).
+    // Send the wake frame only on Mini-E buses (the i3 bus variant polls instead;
+    // NONE has no CSCs).
     for (int b = 0; b < kNumBuses; b++) {
         if (!backends[b]) continue;
-        uint8_t v = settings.busVariant[b];
-        if (v != CSC_VARIANT_BMWI3BUS && v != CSC_VARIANT_NONE)
+        if (settings.busVariant[b] == CSC_VARIANT_MINIE)
             sendI3WakeFrame(b);
     }
     return true;
@@ -145,7 +145,7 @@ void CANManager::rxTaskFn(void *param)
             // state that the fresh controller invalidates.
             switch (backend->poll()) {
                 case CanPollResult::Recovered:
-                    self->bmwI3Bus_counter[bus] = 0;
+                    self->bmwI3_counter[bus] = 0;
                     for (int m = 0; m < I3_MAX_MODS; m++)
                         self->i3data[bus][m].lastSeenMs = 0;
                     self->lastRxMs = 0;   // grace period: re-arm only after RX resumes
@@ -185,41 +185,13 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
         return;
     }
 
-    // BMW i3 cell voltage frames 0x3D1..0x3D8 (native BMWi3 variant only)
-    if (v == CSC_VARIANT_BMWI3 &&
-        id >= BMW_I3_CELL_BASE && id <= (BMW_I3_CELL_BASE + BMW_I3_MAX_MODS - 1)) {
-        int mod = (int)(id - BMW_I3_CELL_BASE) + 1;
-        if (mod < 1 || mod >= I3_MAX_MODS) return;
-        uint8_t sf = (dlc >= 8) ? (msg.data[7] & 0x03) : 0;
-        int     base = sf * 4;
-        for (int c = 0; c < 4 && (base + c) < 12; c++) {
-            uint16_t raw = ((uint16_t)msg.data[c * 2] << 8) | msg.data[c * 2 + 1];
-            i3acc[bus][mod].cells[base + c] = raw * 0.001f;
-        }
-        i3acc[bus][mod].framesRx |= (1 << sf);
-        if (i3acc[bus][mod].framesRx == 0x07) {
-            memcpy(i3data[bus][mod].cellV, i3acc[bus][mod].cells, sizeof(i3acc[bus][mod].cells));
-            i3data[bus][mod].fresh      = true;
-            i3data[bus][mod].lastSeenMs = millis();
-            i3acc[bus][mod].framesRx    = 0;
-        }
-        return;
-    }
+    // (A former native 0x3D1-0x3D8 / 0x3B1-0x3B8 cell+temp decode was removed here -
+    //  fabricated upstream scheme, matched no real i3 CSC. The real i3 cell/temp
+    //  decode is the 0x100-0x17F block below.)
 
-    // BMW i3 temperature frames 0x3B1..0x3B8 (native BMWi3 variant only)
-    if (v == CSC_VARIANT_BMWI3 &&
-        id >= BMW_I3_TEMP_BASE && id <= (BMW_I3_TEMP_BASE + BMW_I3_MAX_MODS - 1)) {
-        int mod = (int)(id - BMW_I3_TEMP_BASE) + 1;
-        if (mod < 1 || mod >= I3_MAX_MODS || dlc < 4) return;
-        int16_t t1 = (int16_t)((msg.data[0] << 8) | msg.data[1]);
-        int16_t t2 = (int16_t)((msg.data[2] << 8) | msg.data[3]);
-        i3data[bus][mod].temp[0]    = t1 * 0.1f;
-        i3data[bus][mod].temp[1]    = t2 * 0.1f;
-        i3data[bus][mod].lastSeenMs = millis();
-        return;
-    }
-
-    // BMW i3 enumeration reply 0x4A0 (native BMWi3 variant only)
+    // BMW i3 enumeration reply 0x4A0. NOTE: the 0x080/0x0A0 management commands are
+    // real (seen from the SME); this 0x4A0 DMC reply is unverified on hardware -
+    // kept for the enumerate flow.
     if (v == CSC_VARIANT_BMWI3 && id == 0x4A0 && dlc >= 8) {
         memcpy(unassignedDMC, msg.data, 8);
         unassignedSeen = true;
@@ -230,7 +202,7 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
     }
 
     // ==========================================================================
-    // BMW i3 CSC (BMWI3BUS variant) - confirmed protocol from SME capture
+    // BMW i3 CSC (BMWI3 variant) - confirmed protocol from SME capture
     //
     // Frame ID structure: upper byte = type, lower nibble = module address (0-based)
     //   0x10N = CSC heartbeat/status (N = module addr)
@@ -244,8 +216,8 @@ void CANManager::processRxFrame(int bus, const CanFrame &msg)
     //   0x1CN = balance/fault status flags
     //   0x1DN = additional status flags
     // ==========================================================================
-    if (v == CSC_VARIANT_BMWI3BUS &&
-        id >= BMWI3BUS_CELL_BASE && id <= 0x1FF)
+    if (v == CSC_VARIANT_BMWI3 &&
+        id >= BMWI3_CELL_BASE && id <= 0x1FF)
     {
         int mod_addr = (int)(id & 0x00F);         // lower nibble = module address
         int type     = (int)(id & 0x1F0) >> 4;   // bits[7:4] = frame type
@@ -506,7 +478,7 @@ void CANManager::sendMiniECommand(int bus)
 }
 
 // =============================================================================
-// BMWI3BUS TX command (CSC_VARIANT_BMWI3BUS)
+// BMWI3 TX command (CSC_VARIANT_BMWI3)
 //
 // Confirmed SME TX format from CAN capture:
 //   IDs:  0x080-0x087 (one per CSC slot, addresses 0-7)
@@ -521,7 +493,7 @@ void CANManager::sendMiniECommand(int bus)
 //   Cycle 3: D4=0x10, counter=0x40
 //   Cycle 4+: D4=0x50, counter increments 0x10 per cycle (steady state)
 // =============================================================================
-void CANManager::sendBMWI3BUSCommand(int bus)
+void CANManager::sendBMWI3Command(int bus)
 {
     if (!running) return;
 
@@ -532,7 +504,7 @@ void CANManager::sendBMWI3BUSCommand(int bus)
     static const uint8_t init_d4[4]      = { 0x00, 0x00, 0x00, 0x10 };
     static const uint8_t init_counter[4] = { 0x10, 0x20, 0x34, 0x40 };
 
-    uint16_t ctr = bmwI3Bus_counter[bus];
+    uint16_t ctr = bmwI3_counter[bus];
     if (ctr < 4) {
         // Still in init sequence
         d4      = init_d4[ctr];
@@ -557,7 +529,7 @@ void CANManager::sendBMWI3BUSCommand(int bus)
         sendFrame(bus, msgId, buf, 8);
     }
 
-    bmwI3Bus_counter[bus]++;
+    bmwI3_counter[bus]++;
 }
 
 void CANManager::sendFrame(int bus, uint32_t id, const uint8_t *data, uint8_t len, bool extended)

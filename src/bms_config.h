@@ -86,13 +86,13 @@
   #define WIFI_SSID_DEFAULT     "BMWI3BMS"
 #endif
 #ifndef WIFI_PASS_DEFAULT
-  #define WIFI_PASS_DEFAULT     "bmwpack1"
+  #define WIFI_PASS_DEFAULT     "changeme"
 #endif
 #ifndef OTA_HOSTNAME
-  #define OTA_HOSTNAME          "i3bms"      // ArduinoOTA mDNS name -> i3bms.local
+  #define OTA_HOSTNAME          "bms"      // ArduinoOTA mDNS name -> bms.local
 #endif
 #ifndef OTA_PASSWORD
-  #define OTA_PASSWORD          "bmwpack1"   // override in secrets.h
+  #define OTA_PASSWORD          "changeme"   // override in secrets.h
 #endif
 #define WIFI_AP_MODE            true
 

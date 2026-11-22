@@ -70,7 +70,8 @@ Only the per-bus CSC **variant** and the **vehicle bus** selector are runtime se
 
 The CSC modules daisy-chain from one to the next. Per the SimpBMS manual (p.16):
 
-**Individual slave connector (12-pin):**
+**Individual slave connector (12-pin):** two rows of 6; row A = pins 1-6, row B = pins 7-12,
+with 7 opposite 1 and 12 opposite 6. Each "in" pin sits opposite its "out" pin.
 
 | Pin | Function |
 |-----|----------|

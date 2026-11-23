@@ -181,7 +181,25 @@ JSON status endpoint: `http://192.168.4.1/status`
 - 12 cells per module, 3 thermistors (pins 1/2, 16/17, 14/15 on 26-pin module connector)
 - Module address (lower nibble of CAN frame ID) is firmware-coded in the CSC, not harness-assigned
 - Maximum 8 CSC modules per CAN bus (addresses 0–7)
-- All modules must have battery cells connected — unpopulated modules hold the bus dominant
+- A CSC needs its module's cells connected to run. On the 5V supply alone it does not
+  transmit (no heartbeat) and does not ACK frames.
+- Unpolled, a running CSC broadcasts 0x10n (heartbeat), 0x1Cn and 0x1Dn, where n = its address.
+
+**Module address vs. position in the stock i3 pack** (address = pack position - 1):
+
+```
+        far end of pack
+   +---------+---------+
+   | 4 (a3)  | 5 (a4)  |
+   | 3 (a2)  | 6 (a5)  |
+   | 2 (a1)  | 7 (a6)  |
+   | 1 (a0)  | 8 (a7)  |
+   +---------+---------+
+     SME / junction box end
+```
+
+`N (aX)` = pack position N, CSC address X. Bench-checked at positions 3, 4 and 5; the other
+positions follow the same pattern.
 
 ---
 

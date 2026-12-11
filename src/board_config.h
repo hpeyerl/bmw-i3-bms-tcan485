@@ -54,7 +54,7 @@ static const uint8_t kDefaultVehicleBus = 0;
 #elif defined(BOARD_T2CAN_FD)
 // T-2CAN-FD: bus 1 = MCP2518FD run in classic CAN 2.0 mode. Crystal 40 MHz assumed.
 static const CanBusDef kBuses[] = {
-    { CAN_TWAI,      6, 7, -1, -1, -1, -1, -1,        0, CAN_BAUD_RATE, CSC_VARIANT_BMWI3 },
+    { CAN_TWAI,      7, 6, -1, -1, -1, -1, -1,        0, CAN_BAUD_RATE, CSC_VARIANT_BMWI3 },  // TX=IO7 RX=IO6 per schematic (transceiver TXD->IO7, RXD->IO6); was swapped
     { CAN_MCP2518FD, -1, -1, 10, 8, 12, 13, 11, 40000000UL, CAN_BAUD_RATE, CSC_VARIANT_BMWI3 },
 };
 static const uint8_t kDefaultVehicleBus = 0;
@@ -62,7 +62,7 @@ static const uint8_t kDefaultVehicleBus = 0;
 #elif defined(BOARD_T2CAN)
 // T-2CAN (non-FD): bus 1 = MCP2515. Crystal 16 MHz assumed.
 static const CanBusDef kBuses[] = {
-    { CAN_TWAI,    6, 7, -1, -1, -1, -1, -1,        0, CAN_BAUD_RATE, CSC_VARIANT_BMWI3 },
+    { CAN_TWAI,    7, 6, -1, -1, -1, -1, -1,        0, CAN_BAUD_RATE, CSC_VARIANT_BMWI3 },  // TX=IO7 RX=IO6 per schematic; was swapped
     { CAN_MCP2515, -1, -1, 10, 8, 12, 13, 11, 16000000UL, CAN_BAUD_RATE, CSC_VARIANT_BMWI3 },
 };
 static const uint8_t kDefaultVehicleBus = 0;

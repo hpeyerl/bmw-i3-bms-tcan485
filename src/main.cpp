@@ -254,10 +254,7 @@ void loop()
     if (can.isRunning()) {
         uint32_t lastRx = can.getLastRxMs();
         if (lastRx != 0 && (now - lastRx) > CAN_LIVENESS_TIMEOUT_MS) {
-            static char reason[64];
-            snprintf(reason, sizeof(reason), "CAN RX silent %lus while running",
-                     (unsigned long)((now - lastRx) / 1000));
-            faultRestart(reason);
+            faultRestart("CAN RX silent > liveness timeout");
         }
     }
 
@@ -299,6 +296,7 @@ void loop()
         static uint32_t lastMiniECmd[MAX_CAN_BUSES] = {0};
         static bool     bmwReadyToTx[MAX_CAN_BUSES] = {false};
         static uint32_t lastBMWCmd[MAX_CAN_BUSES]   = {0};
+        static uint32_t lastWake[MAX_CAN_BUSES]     = {0};
         for (int b = 0; b < kNumBuses; b++) {
             uint8_t v = settings.busVariant[b];
             if (v == CSC_VARIANT_MINIE) {
@@ -308,17 +306,26 @@ void loop()
                     can.sendMiniECommand(b);
                 }
             } else if (v == CSC_VARIANT_BMWI3) {
-                // Wait for this bus's CSC heartbeat before the first TX burst, then
-                // send every 24ms. Prevents TX errors into an empty/unstable bus.
-                if (!bmwReadyToTx[b]) {
-                    for (int m = 1; m < I3_MAX_MODS; m++) {
-                        if (can.getI3LastSeen(b, m) != 0) {
-                            bmwReadyToTx[b] = true;
-                            lastBMWCmd[b]   = now; // start timer from now
-                            break;
-                        }
-                    }
+                // Rouse sleeping CSCs on THIS bus every 1s. The 0x130 wake frame
+                // reaches the CSCs even un-ACKed, so it revives a bus whose CSCs
+                // have slept - which the old "wait to hear a CSC first" gate could
+                // never do (deadlock). Runs on EVERY CSC bus, not just bus 0 like
+                // the console/web wake paths.
+                if (now - lastWake[b] >= 1000) {
+                    lastWake[b] = now;
+                    can.sendI3WakeFrame(b);
                 }
+                // Poll at 24ms only while CSCs are actually being heard (<3s). When
+                // the bus goes quiet, fall back to wake-only so the 24ms poll burst
+                // doesn't hammer a sleeping/empty bus into bus-off.
+                uint32_t newest = 0;
+                for (int m = 1; m < I3_MAX_MODS; m++) {
+                    uint32_t ls = can.getI3LastSeen(b, m);
+                    if (ls > newest) newest = ls;
+                }
+                bool heard = (newest != 0) && (now - newest < 3000);
+                if (heard && !bmwReadyToTx[b]) lastBMWCmd[b] = now; // (re)start cadence
+                bmwReadyToTx[b] = heard;
                 if (bmwReadyToTx[b] && now - lastBMWCmd[b] >= 24) {
                     lastBMWCmd[b] = now;
                     can.sendBMWI3Command(b);

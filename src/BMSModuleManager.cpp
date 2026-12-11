@@ -267,7 +267,11 @@ float BMSModuleManager::getSoCPercent() const
 {
     float lo  = settings.socLo;
     float hi  = settings.socHi;
-    int   ns  = (settings.numSeries > 0) ? settings.numSeries : BMS_NUM_SERIES;
+    // Use the live detected-module count so SoC = average V/module regardless of the
+    // configured series count (packVolt is the sum of exactly these modules). Falls
+    // back to the config only when nothing is detected yet.
+    int   ns  = (numFoundModules > 0) ? numFoundModules
+                                      : ((settings.numSeries > 0) ? settings.numSeries : BMS_NUM_SERIES);
     if (hi <= lo || ns == 0) return 0.0f;
     float v = packVolt / (float)ns;
     float soc = (v - lo) * 100.0f / (hi - lo);

@@ -82,6 +82,30 @@ bool Mcp2518fdBackend::transmit(const CanFrame &f)
     return true;
 }
 
-CanPollResult Mcp2518fdBackend::poll() { return CanPollResult::Idle; }
+CanPollResult Mcp2518fdBackend::poll()
+{
+    if (!running_ || !mcp_) return CanPollResult::Idle;
+
+    // Bus-off detection + recovery. Called by CANManager on an RX-timeout (i.e.
+    // when the bus has gone quiet). The MCP2518FD walks to bus-off when its TX
+    // frames go un-ACKed - e.g. the CSC poll firing into a bus whose CSCs have
+    // slept, or a cable fault. Previously this backend did nothing here, so the
+    // SPI bus could sit dead and SILENT (no log, no recovery) until a reboot.
+    //
+    // CiTREC (errorCounters): bit 20 = TXBO (transmitter in bus-off), bits 15:8 =
+    // TEC. On bus-off, cycle through Configuration mode: that aborts TX, resets the
+    // CAN protocol/error state, and re-enters the bus on return to Normal20B -
+    // lightweight vs a full re-begin (which would re-create the ISR task).
+    const uint32_t trec = mcp_->errorCounters();
+    if (trec & (1UL << 20)) {                       // TXBO set -> bus-off
+        const unsigned tec = (unsigned)((trec >> 8) & 0xFF);
+        Logger::warn("CAN(MCP2518FD): bus-off (TEC=%u), recovering...", tec);
+        mcp_->setOperationMode(ACAN2517FDSettings::Configuration);
+        mcp_->setOperationMode(ACAN2517FDSettings::Normal20B);
+        Logger::warn("CAN(MCP2518FD): recovered from bus-off");
+        return CanPollResult::Recovered;
+    }
+    return CanPollResult::Idle;
+}
 
 #endif // MAX_CAN_BUSES > 1

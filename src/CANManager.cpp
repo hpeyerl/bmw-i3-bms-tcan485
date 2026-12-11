@@ -561,6 +561,13 @@ static constexpr uint32_t PACK_STALE_TX_MS = 3000;
 void CANManager::sendBatterySummary()
 {
     if (!running) return;
+    // Don't transmit SimpBMS/Victron frames until an external device (charger/VCU)
+    // has been seen on the vehicle bus. Without an ACK source every TX fails its
+    // ACK slot and walks the controller to bus-off - continuously, on a bench with
+    // no vehicle attached. externalDeviceSeen latches on the first vehicle/charger
+    // frame (not CSC traffic), so on a real vehicle summaries start as soon as the
+    // other side powers up.
+    if (!hasExternalDevice()) return;
     const int vbus = settings.vehicleBus;   // Victron/SimpBMS frames go on the vehicle bus
     float packV   = bms.getPackVoltage();
     float lowC    = bms.getLowCellVolt();

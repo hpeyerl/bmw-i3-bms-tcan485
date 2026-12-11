@@ -128,6 +128,7 @@ button.red{background:#b91c1c}.button.red:hover{background:#dc2626}
   <div class="tab active" onclick="show('pack',this)">Pack</div>
   <div class="tab" onclick="show('can',this)">CAN</div>
   <div class="tab" onclick="show('settings',this)">Settings</div>
+  <div class="tab" onclick="show('log',this)">Log</div>
 </div>
 
 <div id="pack" class="panel active">
@@ -186,6 +187,10 @@ button.red{background:#b91c1c}.button.red:hover{background:#dc2626}
   <div id="saveresult" style="font-size:.72rem;margin-top:.4rem;color:var(--sub)"></div>
 </div>
 
+<div id="log" class="panel">
+  <pre id="logpre" style="font-size:.7rem;line-height:1.3;white-space:pre-wrap;word-break:break-all;max-height:72vh;overflow:auto;padding:1rem;margin:0;color:var(--sub)"></pre>
+</div>
+
 <script>
 function show(id,el){
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
@@ -228,7 +233,7 @@ async function fetchData(){
         cells+=`<div class="cell"><span class="cn">C${i+1}</span><span class="cv ${vc(v)}">${v.toFixed(3)}</span><div class="bar"><div class="bf" style="width:${barPct(v)}%;background:${v<3.0?'#ef4444':v<3.3?'#f59e0b':'#22c55e'}"></div></div></div>`;
       });
       m.innerHTML+=`<div class="module${mod.faulted?' faulted':''}">
-        <h3><span>Module #${mod.addr}</span><span>${mod.voltage.toFixed(3)}V</span></h3>
+        <h3><span>Module #${mod.addr} <span style="color:var(--sub);font-size:.72rem;font-weight:400">CAN${mod.bus}</span></span><span>${mod.voltage.toFixed(3)}V</span></h3>
         <div class="cells">${cells}</div>
         <div class="temps">T1: ${mod.t1.toFixed(1)}C &nbsp; T2: ${mod.t2.toFixed(1)}C${mod.faulted?' &nbsp; <span class="err">[FAULT]</span>':''}</div>
       </div>`;
@@ -286,9 +291,20 @@ async function reboot(){
   await fetch('/api/reboot',{method:'POST'});
 }
 
-fetchData(); fetchCAN(); fetchSettings();
+async function fetchLog(){
+  try{
+    const r=await fetch('/api/log'); const t=await r.text();
+    const pre=document.getElementById('logpre');
+    const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 30;
+    pre.textContent=t;
+    if(atBottom) pre.scrollTop=pre.scrollHeight;
+  }catch(e){}
+}
+
+fetchData(); fetchCAN(); fetchSettings(); fetchLog();
 setInterval(fetchData, 2000);
 setInterval(fetchCAN, 2000);
+setInterval(fetchLog, 2000);
 </script>
 </body>
 </html>
@@ -359,6 +375,7 @@ bool WiFiManager::begin()
             if (!m.isExisting()) continue;
             JsonObject mo = mods.add<JsonObject>();
             mo["addr"]    = i;
+            mo["bus"]     = m.getBus();
             mo["voltage"] = m.getModuleVoltage();
             mo["t1"]      = m.getTemperature(0);
             mo["t2"]      = m.getTemperature(1);
@@ -390,6 +407,11 @@ bool WiFiManager::begin()
         }
         String json; serializeJson(doc, json);
         req->send(200, "application/json", json);
+    });
+
+    // --- GET /api/log (in-RAM serial log ring; no serial cable needed) ---
+    server->on("/api/log", HTTP_GET, [](AsyncWebServerRequest *req) {
+        req->send(200, "text/plain", Logger::logSnapshot());
     });
 
     // --- GET /api/settings ---

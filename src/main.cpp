@@ -252,8 +252,10 @@ void loop()
     // CANManager) -- self-restart to recover. Disarmed until the first frame is
     // seen (lastRx==0), so an idle bus / disconnected pack never reboot-loops.
     if (can.isRunning()) {
-        uint32_t lastRx = can.getLastRxMs();
-        if (lastRx != 0 && (now - lastRx) > CAN_LIVENESS_TIMEOUT_MS) {
+        // Elapsed-since-last-RX is computed inside CANManager (can't underflow the
+        // cross-core timestamp); 0 = never seen (disarmed) or a frame just arrived.
+        uint32_t silentMs = can.getMsSinceLastRx();
+        if (silentMs > CAN_LIVENESS_TIMEOUT_MS) {
             faultRestart("CAN RX silent > liveness timeout");
         }
     }
@@ -393,8 +395,8 @@ static void writeDefaults()
     settings.wifiEnabled        = 0;
     settings.wifiMode           = 0;  // AP mode by default
     settings.balancingEnabled   = 0;
-    strncpy(settings.wifiSSID, WIFI_SSID_DEFAULT, 31);
-    strncpy(settings.wifiPass,  WIFI_PASS_DEFAULT, 31);
+    strncpy(settings.wifiSSID, STA_SSID, 31);
+    strncpy(settings.wifiPass,  STA_PASSWORD, 31);
     settings.numCells           = DEFAULT_NUM_CELLS;
     settings.numSeries          = BMS_NUM_SERIES;
     settings.numParallel        = BMS_NUM_PARALLEL;

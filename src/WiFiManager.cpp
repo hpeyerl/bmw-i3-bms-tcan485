@@ -320,8 +320,8 @@ bool WiFiManager::begin()
     if (settings.wifiMode == 1) {
         // Station mode - connect to existing AP
         WiFi.mode(WIFI_STA);
-        WiFi.begin(settings.wifiSSID[0] ? settings.wifiSSID : WIFI_SSID_DEFAULT,
-                   settings.wifiPass[0]  ? settings.wifiPass  : WIFI_PASS_DEFAULT);
+        WiFi.begin(settings.wifiSSID[0] ? settings.wifiSSID : STA_SSID,
+                   settings.wifiPass[0]  ? settings.wifiPass  : STA_PASSWORD);
         Logger::info("WiFi STA: connecting to SSID=%s ...", settings.wifiSSID);
         uint32_t start = millis();
         while (WiFi.status() != WL_CONNECTED && millis() - start < 10000) {
@@ -334,16 +334,16 @@ bool WiFiManager::begin()
             Logger::warn("WiFi STA: connection failed, falling back to AP mode");
             WiFi.disconnect();
             WiFi.mode(WIFI_AP);
-            WiFi.softAP(settings.wifiSSID[0] ? settings.wifiSSID : WIFI_SSID_DEFAULT,
-                        settings.wifiPass[0]  ? settings.wifiPass  : WIFI_PASS_DEFAULT);
+            WiFi.softAP(settings.wifiSSID[0] ? settings.wifiSSID : STA_SSID,
+                        settings.wifiPass[0]  ? settings.wifiPass  : STA_PASSWORD);
             ipAddr = WiFi.softAPIP().toString();
             Logger::info("WiFi AP fallback: IP=%s", ipAddr.c_str());
         }
     } else {
         // Access point mode
         WiFi.mode(WIFI_AP);
-        WiFi.softAP(settings.wifiSSID[0] ? settings.wifiSSID : WIFI_SSID_DEFAULT,
-                    settings.wifiPass[0]  ? settings.wifiPass  : WIFI_PASS_DEFAULT);
+        WiFi.softAP(settings.wifiSSID[0] ? settings.wifiSSID : STA_SSID,
+                    settings.wifiPass[0]  ? settings.wifiPass  : STA_PASSWORD);
         ipAddr = WiFi.softAPIP().toString();
         Logger::info("WiFi AP: SSID=%s  IP=%s", settings.wifiSSID, ipAddr.c_str());
     }

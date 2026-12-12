@@ -82,11 +82,11 @@
 #if __has_include("secrets.h")
   #include "secrets.h"
 #endif
-#ifndef WIFI_SSID_DEFAULT
-  #define WIFI_SSID_DEFAULT     "BMWI3BMS"
+#ifndef STA_SSID
+  #define STA_SSID     "BMWI3BMS"
 #endif
-#ifndef WIFI_PASS_DEFAULT
-  #define WIFI_PASS_DEFAULT     "changeme"
+#ifndef STA_PASSWORD
+  #define STA_PASSWORD     "changeme"
 #endif
 #ifndef OTA_HOSTNAME
   #define OTA_HOSTNAME          "bms"      // ArduinoOTA mDNS name -> bms.local

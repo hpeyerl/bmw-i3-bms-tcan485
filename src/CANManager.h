@@ -76,7 +76,7 @@ public:
     float getCanCurrentA()   const;
     bool  hasExternalDevice() const;   // true once a non-CSC frame received
     uint32_t getI3LastSeen(int bus, int addr) const;  // lastSeenMs for (bus, module addr)
-    uint32_t getLastRxMs()   const;          // millis() of most recent RX frame (0 = none yet)
+    uint32_t getMsSinceLastRx() const;       // ms since most recent RX frame (0 = none yet / just arrived)
 
     // BMW i3 / Mini-E slave data (called by BMSModuleManager each BMS cycle)
     bool getI3SlaveData(int bus, int addr, I3SlaveData &out);

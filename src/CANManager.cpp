@@ -126,7 +126,16 @@ void CANManager::end()
 
 bool CANManager::isRunning() const { return running; }
 
-uint32_t CANManager::getLastRxMs() const { return lastRxMs; }
+uint32_t CANManager::getMsSinceLastRx() const {
+    // Compute the elapsed time HERE so no caller can underflow it. The RX task
+    // (other core) may stamp lastRxMs a tick ahead of our millis(); return 0
+    // (= alive) for that future stamp instead of a bogus ~49-day result. 0 also
+    // means "never seen yet", which leaves the liveness watchdog disarmed.
+    uint32_t t = lastRxMs;              // atomic volatile read (32-bit aligned)
+    if (t == 0) return 0;
+    uint32_t n = millis();
+    return (n >= t) ? (n - t) : 0;
+}
 
 void CANManager::rxTaskFn(void *param)
 {
